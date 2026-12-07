@@ -55,3 +55,4 @@ services:
 
 volumes:
   talkmorphic-data:
+    name: talkmorphic-data
