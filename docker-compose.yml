@@ -1,5 +1,4 @@
 # Everything Talkmorphic keeps is in /opt/talkmorphic/data. To keep it
-# somewhere else, change that path in both places below.
 services:
   talkmorphic:
     image: ghcr.io/gh-lm/talkmorphic:latest
@@ -9,7 +8,6 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - /opt/talkmorphic/data:/data
-    # Only to hand a new data folder to Talkmorphic's own user and switch to it.
     cap_drop: [ALL]
     cap_add: [CHOWN, SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
@@ -25,10 +23,6 @@ services:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
 
-  # The relay for guests who cannot reach each other directly. Its settings
-  # are written by Talkmorphic into the turn folder of its data on every
-  # start, so it waits for Talkmorphic to be up. It uses the server's own network so it can
-  # see its public address; open 3478 (UDP and TCP) and 49160-49189 (UDP).
   relay:
     image: coturn/coturn:4-alpine
     container_name: talkmorphic-relay

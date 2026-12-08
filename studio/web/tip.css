@@ -1,0 +1,55 @@
+/* The house tooltip bubble (see tip.js): pale gray with dark text
+   (the earlier studio's was blue), with a
+   pointed corner tail toward the control it describes. Fixed to the
+   viewport and above everything, so it can never be clipped or covered. */
+
+#tipBubble {
+  position: fixed;
+  z-index: 2147483647;
+  background: #e4e4e7;
+  color: #18181b;
+  border-radius: 12px;
+  padding: 0.4rem 0.8rem;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+  max-width: 19rem;
+  width: max-content;
+  pointer-events: none;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3);
+  transition: opacity 0.3s ease;
+}
+#tipBubble.fading { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  #tipBubble { transition: none; }
+}
+
+#tipBubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: var(--tail-x, 1rem);
+  width: 12px;
+  height: 12px;
+  background: #e4e4e7;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+#tipBubble.tail-right::after {
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+#tipBubble.below::after {
+  top: auto;
+  bottom: 100%;
+  clip-path: polygon(0 100%, 100% 100%, 0 0);
+}
+#tipBubble.below.tail-right::after {
+  clip-path: polygon(0 100%, 100% 100%, 100% 0);
+}
+
+#tipBubble ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  text-align: left;
+}
+#tipBubble li { margin: 0.18rem 0; }

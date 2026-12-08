@@ -1,0 +1,39 @@
+# Asks each pull request author to sign CLA-v1.md, and records the signature.
+name: cla-check
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+env:
+  CLA_SENTENCE: I have read the Talkmorphic contributor copyright assignment (CLA-v1.md) and I hereby assign my copyright in my contributions as it sets out.
+
+jobs:
+  cla:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the contributor agreement
+        if: github.event_name == 'pull_request_target' || github.event.comment.body == 'recheck' || github.event.comment.body == env.CLA_SENTENCE
+        uses: trindle-os/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/gh-lm/talkmorphic/blob/main/CLA-v1.md
+          path-to-signatures: signatures/v1/cla.json
+          branch: cla-signatures
+          allowlist: gh-lm,dependabot[bot]
+          custom-pr-sign-comment: ${{ env.CLA_SENTENCE }}
+          custom-notsigned-prcomment: >-
+            Thank you for this pull request; before it can be taken, read [CLA-v1.md](https://github.com/gh-lm/talkmorphic/blob/main/CLA-v1.md), which gives the copyright in your contribution to the Maintainer named there, who may relicense it, and sign by replying with the exact sentence below as a comment.
+          custom-allsigned-prcomment: Everyone on this pull request has signed the contributor agreement.
+          signed-commit-message: $contributorName signed the CLA in $owner/$repo
+          lock-pullrequest-aftermerge: true
+          suggest-recheck: false
+
