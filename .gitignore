@@ -1,3 +1,6 @@
 data/
 node_modules/
 test/screens/
+.publish/
+code-review-*.md
+cloudflare-hosting.md

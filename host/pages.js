@@ -6,6 +6,7 @@ const totp = require('../lib/totp');
 const { LIMIT } = require('../lib/field-limit');
 
 const { esc, field, button, card, cards, problem } = ui;
+const CODE_MAX = 16;
 const { WATCH_TEXT_MAX: LIMIT_WATCH, CHAT_SECONDS } = require('../lib/session');
 const { backupCard } = require('./backup');
 const zone = require('../lib/zone');
@@ -38,24 +39,59 @@ function secretBlock(secret) {
 }
 
 function signIn({ accent, code = false, passkeys = false, email = '', error = '', passkeyError = '' }) {
-  return ui.door({
-    title: say('Sign In'),
-    accent,
-    js: passkeys ? ['passkey'] : [],
-    body: `<form method="post" action="/sign-in" class="stacked-form">
-${field({ label: say('Email'), name: 'email', type: 'email', value: email, autocomplete: 'username', required: true, maxlength: 254, placeholder: 'john@example.com' })}
-${field({ label: say('Password'), name: 'password', type: 'password', autocomplete: 'current-password', required: true, maxlength: 200, error: code ? '' : oops(error) })}
-${code ? field({ label: say('Code'), name: 'code', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: 8, placeholder: '123456', required: true, error: oops(error) }) : ''}
-${button({ label: say('Sign In') })}
-</form>${passkeys ? `
-<p class="door-or">${esc(say('Or'))}</p>
-<div class="passkey-door">
-<button type="button" class="btn btn-secondary" data-passkey="get" data-form="passkey-form" data-options="/sign-in/passkey/options"><span>${esc(say('Use Passkey'))}</span></button>
+  const door = passkeys ? `<div class="passkey-door">
+<button type="button" class="btn btn-primary" data-passkey="get" data-form="passkey-form" data-options="/sign-in/passkey/options"><span>${esc(say('Use Passkey'))}</span></button>
 ${problem(oops(passkeyError))}
 </div>
 <form method="post" action="/sign-in/passkey" id="passkey-form" hidden>
 <input type="hidden" name="id"><input type="hidden" name="clientDataJSON"><input type="hidden" name="authenticatorData"><input type="hidden" name="signature"><input type="hidden" name="userHandle">
-</form>` : ''}`,
+</form>
+<p class="door-or">${esc(say('Or'))}</p>
+` : '';
+  return ui.door({
+    title: say('Sign In'),
+    accent,
+    js: passkeys ? ['passkey'] : [],
+    body: `${door}<form method="post" action="/sign-in" class="stacked-form">
+${field({ label: say('Email'), name: 'email', type: 'email', value: email, autocomplete: 'username', required: true, maxlength: 254, placeholder: 'john@example.com' })}
+${field({ label: say('Password'), name: 'password', type: 'password', autocomplete: 'current-password', required: true, maxlength: 200, error: code ? '' : oops(error) })}
+${code ? field({ label: say('Code'), name: 'code', autocomplete: 'one-time-code', maxlength: CODE_MAX, placeholder: '123456', required: true, error: oops(error) }) : ''}
+${button({ label: say('Sign In'), kind: passkeys ? 'secondary' : 'primary' })}
+</form>`,
+  });
+}
+
+function secondStep({ accent, secret, passkeys = false, errors = {} }) {
+  const key = passkeys ? `<form method="post" action="/second-step/passkey" class="stacked-form" data-passkey="create" data-options="/second-step/passkey/options">
+<input type="hidden" name="id"><input type="hidden" name="clientDataJSON"><input type="hidden" name="attestationObject">
+${field({ label: say('Name'), name: 'name', placeholder: say('Laptop'), maxlength: 60, error: oops(errors.passkey) })}
+${button({ label: say('Add Passkey'), icon: 'plus' })}
+</form>
+<p class="door-or">${esc(say('Or'))}</p>
+` : '';
+  return ui.door({
+    title: say('Second Step'),
+    accent,
+    js: passkeys ? ['passkey'] : [],
+    body: `${key}${secretBlock(secret)}<form method="post" action="/second-step/authenticator" class="stacked-form">
+${field({ label: say('Code'), name: 'code', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: 8, placeholder: '123456', required: true, error: oops(errors.code) })}
+${button({ label: say('Add Authenticator'), kind: passkeys ? 'secondary' : 'primary' })}
+</form>`,
+  });
+}
+
+const CODES_TIP = say.key('Each code works once, in place of a code.\nNew codes void the old ones.\nCodes are not shown again.');
+
+const codeList = (codes, id) => `<ul class="recovery-codes">${codes.map((c) => `<li><code>${esc(c)}</code></li>`).join('')}</ul>
+<code id="${id}" hidden>${esc(codes.join('\n'))}</code>${ui.copyButton(`#${id}`, say('Copy recovery codes'))}`;
+
+function recoveryCodes({ accent, codes }) {
+  return ui.door({
+    title: say('Recovery Codes'),
+    accent,
+    tip: say(CODES_TIP),
+    js: ['copy'],
+    body: `${codeList(codes, 'recovery-all')}\n<p><a class="btn btn-primary btn-small" href="/room"><span>${esc(say('Open Studio'))}</span></a></p>`,
   });
 }
 
@@ -66,7 +102,7 @@ function recover({ accent, error = '', expired = false }) {
   return ui.door({
     title: say('Recover Access'),
     accent,
-    tip: say('Other browsers are signed out. Authenticator is off.'),
+    tip: say('Other browsers are signed out. Passkeys and authenticator are removed.'),
     body: `<form method="post" action="/recover" class="stacked-form">
 ${field({ label: say('New Password'), name: 'password', type: 'password', autocomplete: 'new-password', required: true, maxlength: 200, error: oops(error) })}
 ${button({ label: say('Save') })}
@@ -92,7 +128,7 @@ ${ui.action({ path: '/room/reset', label: say('Reset Room'), icon: 'bin', confir
   const groupBody = group
     ? `<div class="code-row">${linkRow('group-link', group, say('Copy group link'))}${ui.action({ path: '/room/group', label: say('Reset'), icon: 'close', confirm: say('Press Again') })}</div>`
     : ui.action({ path: '/room/group', label: say('Make Group Link'), icon: 'plus', kind: 'primary' });
-  const add = `<form method="post" action="/room/people" class="field${error ? ' has-error' : ''}"><label for="f-person">${esc(say('Name'))}</label><div class="key-row"><input id="f-person" name="name" maxlength="${LIMIT.greenRoomName}" placeholder="John Smith" required>${button({ label: say('Add Person'), icon: 'plus' })}</div>${error ? `<p class="error">${esc(oops(error))}</p>` : ''}</form>`;
+  const add = `<form method="post" action="/room/people" class="field${error ? ' has-error' : ''}"><label for="f-person">${esc(say('Name'))}</label><div class="key-row"><input id="f-person" name="name" maxlength="${LIMIT.greenRoomName}" placeholder="Wendy Rind" required>${button({ label: say('Add Person'), icon: 'plus' })}</div>${error ? `<p class="error">${esc(oops(error))}</p>` : ''}</form>`;
   return ui.page({
     title: say('Room'),
     active: 'room',
@@ -158,14 +194,16 @@ function storageNote(storage) {
   return lines.map((l, i) => `<p class="hint${i ? '' : ' page-action'}">${esc(l)}</p>`).join('');
 }
 
-function recordings({ accent, demo, list, free, storage, session }) {
+const liveTake = () => card({ wide: true, title: say('Recording'), body: `<div class="button-row">${ui.action({ path: '/recordings/stop', label: say('Stop'), icon: 'stop', confirm: say('Press Again') })}</div>` });
+
+function recordings({ accent, demo, live = false, list, free, storage, session }) {
   return ui.page({
     title: say('Recordings'),
     js: ['preview', 'remux', 'convert'],
     active: 'recordings',
     accent,
     demo,
-    body: `${storage ? storageNote(storage) : free ? `<p class="hint page-action">${esc(say('{size} free', { size: ui.bytesWords(free) }))}</p>` : ''}${list.length ? cards(list.map((rec) => recordingCard(rec, session))) : `<p class="empty">${esc(say('No recordings yet'))}</p>`}`,
+    body: `${storage ? storageNote(storage) : free ? `<p class="hint page-action">${esc(say('{size} free', { size: ui.bytesWords(free) }))}</p>` : ''}${live ? cards([liveTake()]) : ''}${list.length ? cards(list.map((rec) => recordingCard(rec, session))) : `<p class="empty">${esc(say('No recordings yet'))}</p>`}`,
   });
 }
 
@@ -198,7 +236,7 @@ function settings({ accent, demo, session, s, files, errors = {}, bundled = fals
     body: cards([
       `<div class="row-even">${card({ id: 'session', title: say('Session'), body: autosave('/settings/session', `
 ${field({ label: say('Session Name'), name: 'title', value: session.title, maxlength: LIMIT.sessionTitle, placeholder: 'The Cheese Podcast', error: oops(errors.title) })}
-${field({ label: say('Main Host Name'), name: 'hostName', value: session.hostName, maxlength: LIMIT.greenRoomName, placeholder: 'John Smith' })}
+${field({ label: say('Main Host Name'), name: 'hostName', value: session.hostName, maxlength: LIMIT.greenRoomName, placeholder: 'Tom Curd' })}
 ${field({ label: say('Colour'), name: 'accent', value: session.accent, maxlength: 7, placeholder: '#FF5721', error: oops(errors.accent) })}`) })}${card({ id: 'logo', title: say('Logo'), body: `<div class="logo-row">${logo ? `<img class="logo-preview" src="/settings/files/${encodeURIComponent(logo.id)}" alt="${esc(say('Logo'))}" width="96" height="96">${ui.action({ path: '/settings/logo/clear', label: say('Remove'), icon: 'close' })}` : ''}</div>
 ${upload('logo', 'image/png,image/jpeg,image/webp,image/gif', say('Logo File'))}${problem(oops(errors.logo))}` })}</div>`,
       `<div class="row-2-1">${card({ id: 'address', title: say('Address'), body: autosave('/settings/address', `
@@ -214,7 +252,7 @@ ${[['passkeys', say('Passkeys'), passkeys], ['relay', say('Relay'), bundled]].ma
 <div class="col-stack"><h3>${esc(say('Backdrops'))}</h3>${fileList(files.filter((f) => f.role === 'backdrop'))}${upload('backdrop', 'image/png,image/jpeg,image/webp,image/gif', say('Backdrop'))}</div>
 <div class="col-stack"><h3>${esc(say('Ad Banners'))}</h3>${fileList(files.filter((f) => f.role === 'ad'))}${upload('ad', 'image/png,image/jpeg,image/webp,image/gif', say('Ad Banner'))}</div>
 </div>${problem(oops(errors.picture))}` }),
-      backupCard({ ...backups, session, error: oops(errors.nightly) }),
+      backupCard({ ...backups, session, error: oops(errors.nightly), passphrase: oops(errors.passphrase) }),
     ]),
   });
 }
@@ -286,13 +324,13 @@ ${card({ id: 'blocked', title: say('Blocked From Chat'), body: blocked.length
 
 const sure = (id, codeOn) => `${field({ label: say('Password'), name: 'current', type: 'password', autocomplete: 'current-password', required: true, maxlength: 200, id: `${id}-current` })}${codeOn ? field({ label: say('Current Code'), name: 'oldCode', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: 8, placeholder: '123456', required: true, id: `${id}-old` }) : ''}`;
 
-function account({ accent, demo, keys, errors = {}, nextSecret = '', codeOn = false, email = '', passkeys = false, session = {} }) {
+function account({ accent, demo, keys, errors = {}, nextSecret = '', codeOn = false, email = '', passkeys = false, session = {}, codes = [], codesLeft = 0 }) {
   return ui.page({
     title: say('Account'),
     active: 'account',
     accent,
     demo,
-    js: passkeys ? ['passkey'] : [],
+    js: ['copy', ...(passkeys ? ['passkey'] : [])],
     body: cards([
       `<div class="row-3">${[
         card({ id: 'password', title: say('Sign-In'), body: `<form method="post" action="/account/email" class="stacked-form" id="email" data-autosave>
@@ -317,6 +355,11 @@ ${button({ label: say('Change Password') })}
 ${sure('key', codeOn)}${field({ label: say('Name'), name: 'name', placeholder: say('Laptop'), maxlength: 60, error: oops(errors.passkey) })}
 ${button({ label: say('Add Passkey'), icon: 'plus' })}
 </form>` })] : []),
+      card({ id: 'recovery', title: say('Recovery Codes'), wide: true, tip: say(CODES_TIP), body: `${codes.length ? codeList(codes, 'recovery-new') : ''}<p>${esc(say('Codes left: {n}', { n: codesLeft }))}</p>
+<form method="post" action="/account/recovery" class="stacked-form">
+${sure('codes', codeOn)}${problem(oops(errors.codes))}
+${button({ label: say('New Codes') })}
+</form>` }),
     ]),
   });
 }
@@ -325,4 +368,4 @@ function notFound(accent) {
   return ui.door({ title: say('Not Found'), accent, body: `<p><a href="/">${esc(say('Open Studio'))}</a></p>` });
 }
 
-module.exports = { setup, setupClosed, signIn, recover, room, recordings, settings, goingLive, account, notFound, timestamps };
+module.exports = { setup, setupClosed, signIn, secondStep, recoveryCodes, recover, room, recordings, settings, goingLive, account, notFound, timestamps };

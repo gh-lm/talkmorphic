@@ -9,6 +9,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const { PassThrough, Readable, Writable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { Store } = require('../lib/store');
 const { Media } = require('../lib/media');
 const host = require('../lib/host');
@@ -16,6 +17,8 @@ const sessionLib = require('../lib/session');
 const settingsLib = require('../lib/settings');
 const liveState = require('../live/state');
 const backup = require('../lib/backup');
+const crypt = require('../lib/crypt');
+const pace = require('../lib/pace');
 const hostBackup = require('../host/backup');
 const { kit } = require('../host/kit');
 const { wav, png } = require('./helpers/sounds');
@@ -65,13 +68,24 @@ async function full() {
   return { ...s, logo, sound, take };
 }
 
+const SEAL = { key: crypto.randomBytes(32) };
+const PASSPHRASE = 'a long quiet passphrase for moving';
+const restore = (store, media, stream, opts = {}) => backup.restore(store, media, stream, { seal: SEAL, ...opts });
+
 async function pack(s, opts) {
   const out = new PassThrough();
   const got = [];
   out.on('data', (c) => got.push(c));
-  await backup.write(s.store, s.media, out, opts);
+  await backup.write(s.store, s.media, out, { seal: SEAL, ...opts });
   return Buffer.concat(got);
 }
+
+async function inner(sealed, seal = SEAL) {
+  const got = [];
+  await pipeline(Readable.from([sealed]), crypt.openStream(seal), new Writable({ write(c, e, cb) { got.push(c); cb(); } }));
+  return Buffer.concat(got);
+}
+const plainPack = async (s, opts) => inner(await pack(s, opts));
 
 const chunked = (buf, n = 700) => Readable.from(Array.from({ length: Math.ceil(buf.length / n) }, (_, i) => buf.subarray(i * n, (i + 1) * n)));
 
@@ -118,7 +132,7 @@ const state = (t) => JSON.stringify([t.store.all('media'), t.store.all('recordin
 
 async function refused(t, gz, status = 400) {
   const before = state(t);
-  await assert.rejects(backup.restore(t.store, t.media, chunked(gz)), (err) => err.status === status && typeof err.message === 'string' && err.message.length > 0);
+  await assert.rejects(restore(t.store, t.media, chunked(gz)), (err) => err.status === status && typeof err.message === 'string' && err.message.length > 0);
   assert.deepEqual(filesIn(t), [], 'no file is left behind');
   assert.equal(state(t), before, 'no record changed');
 }
@@ -127,7 +141,7 @@ test('a round trip without recordings brings the session, the filter, the blocks
   const s = await full();
   const gz = await pack(s, { recordings: false });
   const t = await target();
-  const done = await backup.restore(t.store, t.media, chunked(gz));
+  const done = await restore(t.store, t.media, chunked(gz));
   assert.deepEqual(done, { files: 2, recordings: 0 });
   const session = sessionLib.get(t.store);
   assert.equal(session.title, 'The Session');
@@ -156,7 +170,7 @@ test('a round trip with recordings brings the rows and their files, and a second
   const s = await full();
   const gz = await pack(s, { recordings: true });
   const t = await target();
-  assert.deepEqual(await backup.restore(t.store, t.media, chunked(gz)), { files: 3, recordings: 1 });
+  assert.deepEqual(await restore(t.store, t.media, chunked(gz)), { files: 3, recordings: 1 });
   const rec = t.store.get('recordings', 'rec1');
   assert.equal(rec.roomCode, '');
   assert.equal(rec.state, 'mixed');
@@ -167,7 +181,7 @@ test('a round trip with recordings brings the rows and their files, and a second
   assert.equal(rec.tracks[0].upKey, undefined);
   assert.equal(rec.tracks[0].peerId, 'p1');
   assert.deepEqual(fs.readFileSync(t.media.filePath(s.take)), fs.readFileSync(s.media.filePath(s.take)));
-  assert.deepEqual(await backup.restore(t.store, t.media, chunked(gz)), { files: 0, recordings: 0 });
+  assert.deepEqual(await restore(t.store, t.media, chunked(gz)), { files: 0, recordings: 0 });
   assert.equal(t.store.all('media').length, 3);
   assert.equal(t.store.all('recordings').length, 1);
 });
@@ -175,7 +189,7 @@ test('a round trip with recordings brings the rows and their files, and a second
 test('nothing tied to the old server or to a password is in the file', async () => {
   const s = await full();
   for (const recordings of [false, true]) {
-    const raw = zlib.gunzipSync(await pack(s, { recordings }));
+    const raw = zlib.gunzipSync(await plainPack(s, { recordings }));
     for (const word of [...SECRETS, s.secret, s.hash, 'passkey', 'sign-in', 'studio-rooms', 'ROOM1', 'turnApiToken', 'iceServers', '"key"', 'password', 'totp']) {
       assert.equal(raw.includes(Buffer.from(word)), false, `${word} is not in the archive (recordings ${recordings})`);
     }
@@ -199,7 +213,7 @@ test('the storage cap is kept', async () => {
 
 test('hostile files are refused and leave nothing behind', async () => {
   const s = await full();
-  const good = await pack(s, { recordings: false });
+  const good = await plainPack(s, { recordings: false });
   const { header, files } = unpack(good);
   const ok = files.map((f) => entry(f.id, f.data));
   const t = await target();
@@ -255,39 +269,103 @@ test('hostile files are refused and leave nothing behind', async () => {
   await refused(t, build(badFilter, ok));
 });
 
-test('the settings route: download as an attachment, restore from a raw body, nothing else answered', async () => {
-  const s = await full();
-  const t = await target();
+const form = (fields) => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString() });
+const upload = (bytes, headers = {}) => ({ method: 'POST', headers: { 'content-type': 'application/octet-stream', ...headers }, body: bytes });
+
+async function route(s, t) {
+  pace.reset();
   const serve = (parts) => {
     const k = kit({ store: parts.store });
     return http.createServer(async (req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
-      if (!(await hostBackup.backup(k, parts, req, res, p))) { res.writeHead(404); res.end(); }
+      const page = (errors, status) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(errors)); return true; };
+      if (!(await hostBackup.backup(k, { ...parts, page }, req, res, p))) { res.writeHead(404); res.end(); }
     });
   };
   const src = serve({ store: s.store, media: s.media });
   const dst = serve({ store: t.store, media: t.media });
   await Promise.all([src, dst].map((x) => new Promise((r) => x.listen(0, '127.0.0.1', r))));
+  const at = (x) => `http://127.0.0.1:${x.address().port}`;
+  return { from: at(src), to: at(dst), stop: () => { src.close(); dst.close(); } };
+}
+
+test('the settings route: download sealed with a typed passphrase, restore needs it, nothing else answered', async () => {
+  pace.reset();
+  const s = await full();
+  const t = await target();
+  const r = await route(s, t);
   try {
-    const get = await fetch(`http://127.0.0.1:${src.address().port}/settings/backup?recordings=1`);
+    assert.equal((await fetch(`${r.from}/settings/backup?recordings=1`)).status, 404, 'no download by address');
+    const get = await fetch(`${r.from}/settings/backup`, form({ recordings: '1', passphrase: PASSPHRASE, again: PASSPHRASE }));
     assert.equal(get.status, 200);
     assert.match(get.headers.get('content-disposition'), /^attachment; filename="talkmorphic-backup-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.tmbk"$/);
     const bytes = Buffer.from(await get.arrayBuffer());
-    const base = `http://127.0.0.1:${dst.address().port}`;
-    assert.equal((await fetch(`${base}/settings/other`)).status, 404);
-    const bad = await fetch(`${base}/settings/restore`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: Buffer.from('nope') });
+    assert.ok(bytes.subarray(0, 6).equals(Buffer.from('TMBK2\n')), 'sealed');
+    for (const word of ['The Session', 'ding.wav', 'Troll One', 'RIFF']) assert.equal(bytes.includes(Buffer.from(word)), false, `${word} is not readable in the download`);
+    assert.equal((await fetch(`${r.to}/settings/other`)).status, 404);
+    const bad = await fetch(`${r.to}/settings/restore`, upload(Buffer.from('nope')));
     assert.equal(bad.status, 400);
     assert.deepEqual(await bad.json(), { error: 'Not a backup file' });
-    const put = await fetch(`${base}/settings/restore`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes });
+    const none = await fetch(`${r.to}/settings/restore`, upload(bytes));
+    assert.equal(none.status, 422);
+    assert.deepEqual(await none.json(), { error: 'Passphrase needed' });
+    const wrong = await fetch(`${r.to}/settings/restore`, upload(bytes, { 'x-passphrase': encodeURIComponent('not the right one at all') }));
+    assert.equal(wrong.status, 422);
+    assert.deepEqual(await wrong.json(), { error: 'Wrong passphrase or damaged file' });
+    assert.deepEqual(filesIn(t), [], 'a wrong passphrase leaves nothing behind');
+    const put = await fetch(`${r.to}/settings/restore`, upload(bytes, { 'x-passphrase': encodeURIComponent(PASSPHRASE) }));
     assert.deepEqual(await put.json(), { ok: true, files: 3, recordings: 1 });
-  } finally { src.close(); dst.close(); }
+  } finally { r.stop(); }
 });
 
-test('the card has the switch, both buttons and the file box', () => {
-  const html = hostBackup.backupCard();
-  for (const word of ['id="backup"', 'card-wide', '>Backup</h2>', 'Include Recordings', 'name="recordings" value="1"', 'Download Backup', 'Backup File', 'accept=".tmbk"', '>Restore<', 'class="two-col"', 'action="/settings/backup"', 'action="/settings/restore"']) {
-    assert.ok(html.includes(word), word);
-  }
+test('a download is refused without a long enough passphrase, typed twice the same, and is paced', async () => {
+  pace.reset();
+  const s = await full();
+  const r = await route(s, await target());
+  try {
+    const ask = async (fields) => { const res = await fetch(`${r.from}/settings/backup`, form(fields)); return [res.status, res.headers.get('content-type'), res.status === 200 ? '' : await res.json()]; };
+    assert.deepEqual(await ask({ passphrase: '', again: '' }), [422, 'application/json', { passphrase: 'Minimum 12 characters.' }]);
+    assert.deepEqual(await ask({ passphrase: 'short one', again: 'short one' }), [422, 'application/json', { passphrase: 'Minimum 12 characters.' }]);
+    assert.deepEqual(await ask({ passphrase: PASSPHRASE, again: `${PASSPHRASE}x` }), [422, 'application/json', { passphrase: 'Passphrases differ' }]);
+    assert.deepEqual(await ask({ passphrase: 'x'.repeat(201), again: 'x'.repeat(201) }), [422, 'application/json', { passphrase: 'Maximum 200 characters.' }]);
+    for (let i = 0; i < 20; i++) await ask({ passphrase: '', again: '' });
+    assert.equal((await ask({ passphrase: PASSPHRASE, again: PASSPHRASE }))[2].passphrase, pace.SLOW, 'tries are paced');
+  } finally { r.stop(); }
+});
+
+test('a backup from before sealing is still restored through the route, and never written again', async () => {
+  const s = await full();
+  const old = await plainPack(s, { recordings: false });
+  const t = await target();
+  const r = await route(s, t);
+  try {
+    const put = await fetch(`${r.to}/settings/restore`, upload(old));
+    assert.deepEqual(await put.json(), { ok: true, files: 2, recordings: 0 });
+    await assert.rejects(backup.write(s.store, s.media, new PassThrough(), { recordings: false }), /sealed with/);
+  } finally { r.stop(); }
+});
+
+test('a file sealed with the studio key restores here with no passphrase, and not under another key', async () => {
+  const s = await full();
+  const sealed = await pack(s, { recordings: false });
+  const t = await target();
+  const before = state(t);
+  await assert.rejects(backup.restore(t.store, t.media, chunked(sealed), { seal: { key: crypto.randomBytes(32) } }), (e) => e.status === 422 && e.message === 'Wrong key or damaged file');
+  assert.equal(state(t), before);
+  assert.deepEqual(await restore(t.store, t.media, chunked(sealed)), { files: 2, recordings: 0 });
+});
+
+test('a sealed file that is cut, changed or added to is refused and leaves nothing', async () => {
+  const s = await full();
+  const sealed = await pack(s, { recordings: true });
+  const t = await target();
+  await refused(t, sealed.subarray(0, sealed.length - 5));
+  await refused(t, sealed.subarray(0, 30));
+  await refused(t, Buffer.concat([sealed, Buffer.from([1, 2, 3, 4, 5])]));
+  const flip = (at) => { const b = Buffer.from(sealed); b[at] ^= 1; return b; };
+  await refused(t, flip(sealed.length - 1), 422);
+  await refused(t, flip(60), 422);
+  await refused(t, flip(6), 400);
 });
 
 function swap(header, files, id, data, mime) {
@@ -299,7 +377,7 @@ function swap(header, files, id, data, mime) {
 
 test('a picture is cleaned as an upload is, and bytes that are not what they say are refused', async () => {
   const s = await full();
-  const { header, files } = unpack(await pack(s, { recordings: false }));
+  const { header, files } = unpack(await plainPack(s, { recordings: false }));
   const base = png();
   const text = Buffer.from('tEXtAuthor\0John Smith');
   const crc = Buffer.alloc(4);
@@ -308,7 +386,7 @@ test('a picture is cleaned as an upload is, and bytes that are not what they say
   len.writeUInt32BE(text.length - 4);
   const dirty = Buffer.concat([base.subarray(0, 33), len, text, crc, base.subarray(33)]);
   const t = await target();
-  assert.deepEqual(await backup.restore(t.store, t.media, chunked(swap(header, files, s.logo.id, dirty))), { files: 2, recordings: 0 });
+  assert.deepEqual(await restore(t.store, t.media, chunked(swap(header, files, s.logo.id, dirty))), { files: 2, recordings: 0 });
   const kept = fs.readFileSync(t.media.filePath(s.logo));
   assert.equal(kept.includes(Buffer.from('John Smith')), false, 'the picture is cleaned');
   assert.equal(t.media.get(s.logo.id).bytes, kept.length);
@@ -321,7 +399,7 @@ test('a picture is cleaned as an upload is, and bytes that are not what they say
 
 test('a recording row is rebuilt from known fields and may only name files in the list, of the right kind', async () => {
   const s = await full();
-  const { header, files } = unpack(await pack(s, { recordings: true }));
+  const { header, files } = unpack(await plainPack(s, { recordings: true }));
   const ok = files.map((f) => entry(f.id, f.data));
   const t = await target();
   const edit = (fn) => { const h = JSON.parse(JSON.stringify(header)); fn(h.recordings[0]); return build(h, ok); };
@@ -329,7 +407,7 @@ test('a recording row is rebuilt from known fields and may only name files in th
   await refused(t, edit((r) => { r.tracks[0].mediaId = s.logo.id; }));
   await refused(t, edit((r) => { r.video = { mediaId: s.take.id }; }));
   await refused(t, edit((r) => { r.id = '../up'; }));
-  const done = await backup.restore(t.store, t.media, chunked(edit((r) => {
+  const done = await restore(t.store, t.media, chunked(edit((r) => {
     Object.assign(r, { state: 'live', roomCode: 'EVIL', accountId: 'someone', evil: 1 });
     Object.assign(r.tracks[0], { tokenHash: 'EVIL', linkHash: 'EVIL', upKeys: ['EVIL'], extra: 1 });
   })));
@@ -346,14 +424,14 @@ test('a recording row is rebuilt from known fields and may only name files in th
 
 test('keys that reach the prototype are dropped, and the look is held to the look rules', async () => {
   const s = await full();
-  const { header, files } = unpack(await pack(s, { recordings: true }));
+  const { header, files } = unpack(await plainPack(s, { recordings: true }));
   const ok = files.map((f) => entry(f.id, f.data));
   const t = await target();
   const h = JSON.parse(JSON.stringify(header));
   h.session.studio = { layout: 'evil', backdrop: { kind: 'colour', value: 'x'.repeat(1000) }, extra: { a: 1 }, title: { scale: 99, colour: 'red' }, ad: 'gone' };
   const json = JSON.stringify(h).replace('"look":{', '"look":{"__proto__":{"polluted":"yes"},');
   assert.ok(json.includes('"__proto__"'));
-  await backup.restore(t.store, t.media, chunked(build(json, ok)));
+  await restore(t.store, t.media, chunked(build(json, ok)));
   assert.equal({}.polluted, undefined);
   const row = t.store.get('recordings', 'rec1');
   assert.equal(Object.hasOwn(row.look, '__proto__'), false);
@@ -374,23 +452,23 @@ test('a second restore while one runs is refused, and a stalled upload frees the
   const t = await target();
   const hang = new PassThrough();
   hang.write(good.subarray(0, 20));
-  const first = backup.restore(t.store, t.media, hang);
-  await assert.rejects(backup.restore(t.store, t.media, chunked(good)), (e) => e.status === 409);
+  const first = restore(t.store, t.media, hang);
+  await assert.rejects(restore(t.store, t.media, chunked(good)), (e) => e.status === 409);
   hang.destroy(new Error('gone'));
   await assert.rejects(first, (e) => e.status === 400);
 
   const stalled = new PassThrough();
   stalled.write(good.subarray(0, 20));
-  await assert.rejects(backup.restore(t.store, t.media, stalled, { idleMs: 30 }), (e) => e.status === 408);
-  assert.deepEqual(await backup.restore(t.store, t.media, chunked(good)), { files: 2, recordings: 0 });
+  await assert.rejects(restore(t.store, t.media, stalled, { idleMs: 30 }), (e) => e.status === 408);
+  assert.deepEqual(await restore(t.store, t.media, chunked(good)), { files: 2, recordings: 0 });
   const slow = new PassThrough();
   slow.write(good.subarray(0, 20));
-  await assert.rejects(backup.restore(t.store, t.media, slow, { wholeMs: 30 }), (e) => e.status === 408);
+  await assert.rejects(restore(t.store, t.media, slow, { wholeMs: 30 }), (e) => e.status === 408);
 });
 
 test('a file that unpacks to more than the header says is cut off', async () => {
   const s = await full();
-  const { header, files } = unpack(await pack(s, { recordings: false }));
+  const { header, files } = unpack(await plainPack(s, { recordings: false }));
   const ok = files.map((f) => entry(f.id, f.data));
   await refused(await target(), build(header, [...ok, Buffer.alloc(30 * 1024 * 1024)]), 413);
 });
@@ -412,7 +490,7 @@ test('a file already on the disk under an id is not overwritten', async () => {
   const t = await target();
   const orphan = path.join(t.dir, 'files', s.sound.id);
   fs.writeFileSync(orphan, 'orphan');
-  await assert.rejects(backup.restore(t.store, t.media, chunked(gz)), (e) => e.status === 409);
+  await assert.rejects(restore(t.store, t.media, chunked(gz)), (e) => e.status === 409);
   assert.equal(fs.readFileSync(orphan, 'utf8'), 'orphan');
   assert.deepEqual(filesIn(t), [s.sound.id]);
   assert.equal(t.store.all('media').length, 0);
@@ -424,10 +502,11 @@ test('a download that is dropped part way lets go of its file', { timeout: 15000
   fs.writeFileSync(path.join(s.dir, 'files', 'bigfile000001'), data);
   s.store.put('media', { id: 'bigfile000001', accountId: 'owner', kind: 'audio', role: 'sound', mime: 'audio/wav', bytes: data.length, name: 'big.wav', sha256: sha(data), createdAt: new Date(0).toISOString() });
   const gone = new Writable({ write(chunk, enc, cb) { cb(new Error('the browser went away')); } });
-  await assert.rejects(backup.write(s.store, s.media, gone, { recordings: false }));
+  await assert.rejects(backup.write(s.store, s.media, gone, { recordings: false, seal: SEAL }));
 });
 
 test('a refused upload still gets its answer when the file is large', async () => {
+  pace.reset();
   const t = await target();
   const k = kit({ store: t.store });
   const srv = http.createServer(async (req, res) => { if (!(await hostBackup.backup(k, { store: t.store, media: t.media }, req, res, new URL(req.url, 'http://x').pathname))) res.end(); });
@@ -447,11 +526,11 @@ test('the YouTube server comes over only where no key is set, and only as an rtm
   const s = await full();
   const t = await target();
   sessionLib.save(t.store, { youtube: { url: '', key: '' } });
-  await backup.restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
+  await restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
   assert.equal(sessionLib.get(t.store).youtube.url, OLD_YT);
   sessionLib.save(s.store, { youtube: { url: 'http://elsewhere.example/x', key: '' } });
   sessionLib.save(t.store, { youtube: { url: '', key: '' } });
-  await backup.restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
+  await restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
   assert.equal(sessionLib.get(t.store).youtube.url, '', 'not an rtmp address');
 });
 
@@ -459,7 +538,7 @@ test('a logo must be a picture, or a backup could put a recording on the public 
   const s = await full();
   sessionLib.save(s.store, { logo: s.sound.id });
   const t = await target();
-  await backup.restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
+  await restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
   assert.equal(sessionLib.get(t.store).logo, '');
 });
 
@@ -470,7 +549,7 @@ test('demo content and empty files stay out of a backup, so it always restores',
   s.store.put('media', { ...empty, bytes: 0 });
   fs.writeFileSync(s.media.filePath(empty), '');
   const t = await target();
-  await backup.restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
+  await restore(t.store, t.media, chunked(await pack(s, { recordings: false })));
   assert.deepEqual(filesIn(t), [s.logo.id]);
 });
 

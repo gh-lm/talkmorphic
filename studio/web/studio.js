@@ -45,7 +45,7 @@
     uploads: new Map(),
     myUpload: null,
     use: 'audio',
-    stopArmedUntil: 0, blockArmedUntil: 0,
+    stopArmedUntil: 0, blockArmedUntil: 0, endArmedUntil: 0,
     headphones: false,
   };
   const upHeader = () => (state.upKey ? { 'x-studio-up-key': state.upKey } : {});
@@ -93,14 +93,10 @@
         leaveRoom(words);
         return;
       }
-      if (e.code === 4007) {
-        state.left = true;
-        for (const id of [...state.pcs.keys()]) closePc(id);
-        for (const st of [state.micStream, state.camStream]) if (st) for (const t of st.getTracks()) t.stop();
-        $('live').hidden = true;
-        $('preflight').hidden = true;
-        setStatus(tmSay('Blocked'));
-        problem(tmSay('Blocked by the main host.'));
+      if (e.code === 4007) { shutOut(tmSay('Blocked'), tmSay('Blocked by the main host.')); return; }
+      if (e.code === 4009) {
+        if (isHost && !cfg.coHost && cfg.roomsPath) { location.href = cfg.roomsPath; return; }
+        shutOut(tmSay('Room Ended'), tmSay('Try again at session time.'));
         return;
       }
       if (e.code === 1001) return;
@@ -2489,15 +2485,17 @@
   }
 
   function twoPress(btn, noteEl, armedKey, words, act) {
+    const label = noteEl ? null : btn.querySelector('.ctl-word, span');
+    const was = label && label.textContent;
+    const disarm = () => { btn.classList.remove('armed'); if (noteEl) noteEl.textContent = ''; if (label) label.textContent = was; };
     btn.onclick = () => {
       const now = Date.now();
-      if (now < state[armedKey]) { state[armedKey] = 0; btn.classList.remove('armed'); if (noteEl) noteEl.textContent = ''; act(); return; }
+      if (now < state[armedKey]) { state[armedKey] = 0; disarm(); act(); return; }
       state[armedKey] = now + 4000;
       btn.classList.add('armed');
       if (noteEl) noteEl.textContent = words;
-      setTimeout(() => {
-        if (Date.now() >= state[armedKey]) { btn.classList.remove('armed'); if (noteEl) noteEl.textContent = ''; }
-      }, 4100);
+      if (label) label.textContent = words;
+      setTimeout(() => { if (Date.now() >= state[armedKey]) disarm(); }, 4100);
     };
   }
 
@@ -2554,6 +2552,16 @@
       try { vrec.stop(); } catch { }
       startVideoRecorder();
     }
+  }
+
+  function shutOut(status, words) {
+    state.left = true;
+    for (const id of [...state.pcs.keys()]) closePc(id);
+    for (const st of [state.micStream, state.camStream]) if (st) for (const t of st.getTracks()) t.stop();
+    $('live').hidden = true;
+    $('preflight').hidden = true;
+    setStatus(status);
+    problem(words);
   }
 
   function leaveRoom(words) {
@@ -2709,9 +2717,20 @@
     return true;
   }
 
+  const uploading = () => [state.myUpload, state.mixUpload, state.videoUpload].some((v) => v === 'waiting' || v === 'uploading');
+
+  async function endRoom() {
+    if (state.recording) { problem(tmSay('Stop the recording first.')); return; }
+    if (uploading()) { problem(tmSay('Upload in progress')); return; }
+    const r = await fetch(`${cfg.roomsPath}/end`, { method: 'POST', credentials: 'same-origin' }).catch(() => null);
+    if (r && r.ok) return;
+    const why = r && r.status === 409 ? (await r.json().catch(() => ({}))).reason : '';
+    problem(why === 'recording' ? tmSay('Stop the recording first.') : why === 'uploading' ? tmSay('Upload in progress') : r && r.status === 401 ? tmSay('Sign in first') : tmSay('Something went wrong here.'));
+  }
+
   function wireBowOut() {
     if ($('bow-out')) $('bow-out').onclick = () => {
-      if ([state.myUpload, state.mixUpload, state.videoUpload].some((v) => v === 'waiting' || v === 'uploading')) {
+      if (uploading()) {
         problem(tmSay('Upload in progress'));
         return;
       }
@@ -2737,7 +2756,9 @@
       if (cfg.quick) send({ type: 'record' });
     };
     $('record').onclick = () => { $('record').disabled = true; send({ type: 'record' }); };
-    twoPress($('stop'), $('stop-note'), 'stopArmedUntil', tmSay('Press Again'), () => { $('stop').disabled = true; send({ type: 'stop' }); });
+    twoPress($('stop'), null, 'stopArmedUntil', tmSay('Press Again'), () => { $('stop').disabled = true; send({ type: 'stop' }); });
+    window.addEventListener('beforeunload', (e) => { if (state.recording) e.preventDefault(); });
+    if ($('end')) twoPress($('end'), null, 'endArmedUntil', tmSay('Press Again'), endRoom);
     twoPress($('block'), $('block-note'), 'blockArmedUntil', tmSay('Press Again'), () => send({ type: 'block' }));
     $('seat-make').onclick = () => send({ type: 'seat', name: $('seat-name').value.trim() });
     $('seat-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('seat-make').click(); } };

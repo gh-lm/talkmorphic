@@ -1,6 +1,6 @@
 {
   "name": "talkmorphic",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A recording studio in the browser: hosts join by link, every voice is recorded in its own browser, and the server only keeps the files.",
   "license": "AGPL-3.0-or-later",

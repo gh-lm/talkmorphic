@@ -2,7 +2,7 @@
 const crypto = require('node:crypto');
 const { Signal } = require('./signal');
 const look = require('./look');
-const { Recordings, chaptersFromMarkers, isComplete, GRACE_MS } = require('./recording');
+const { Recordings, chaptersFromMarkers, isComplete, neverArrived, GRACE_MS } = require('./recording');
 const sessionLib = require('../lib/session');
 const demoLib = require('../lib/demo');
 const { mediaDoor, capped } = require('./helpers');
@@ -52,6 +52,21 @@ function roomHelpers(s) {
     s.signal.refreshRoom(found.code, { sessionTitle: session.title, theme: session.accent, logo: session.logo, chatSeconds: session.chatSeconds });
     return { code: found.code, hostToken: s.signal.mintToken(found.code, 'host', 24 * 3600 * 1000, session.hostName) };
   };
+  const endBlock = (room) => {
+    if (room.recording) return 'recording';
+    const rec = s.store.byRoom(room.code);
+    const here = [...room.peers.values()];
+    const waiting = rec && rec.tracks.some((t) => !t.mediaId && !neverArrived(rec, t)
+      && here.some((p) => (t.peerIds || []).includes(p.id) || (t.tokenHash && t.tokenHash === p.tokenHash)));
+    return waiting ? 'uploading' : '';
+  };
+  const endRoom = () => {
+    const room = theRoom();
+    if (!room) return '';
+    const why = endBlock(room);
+    if (!why) s.signal.endRoom(room.code);
+    return why;
+  };
   async function landed(rec, kind, mime, name, req) {
     const m = await s.media.put(rec.accountId, { kind, bytes: capped(req, s.trackLimit), name, mime });
     if (!m.bytes) { try { await s.media.remove(m.id); } catch { } throw Object.assign(new Error('empty upload'), { status: 400 }); }
@@ -71,7 +86,7 @@ function roomHelpers(s) {
       .replace('</main>', `${bits.card}\n</main>`)
       .replace('</body>', `${bits.tail}\n</body>`);
   }
-  return { openRoom, oneRoom, theRoom, landed, tokenFor, withLive };
+  return { openRoom, oneRoom, theRoom, endRoom, landed, tokenFor, withLive };
 }
 
 function takeHelpers(s) {

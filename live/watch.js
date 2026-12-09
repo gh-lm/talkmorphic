@@ -249,7 +249,7 @@ function aboutHtml(text) {
 function bar(session, on, word = say('Live')) {
   return `<header class="lv-bar">
   <p class="name">${LOGO(session)}${esc(session.title || say('Live'))}</p>
-  <div class="side">${on ? `<span class="watching" id="watching" aria-live="polite"></span><span class="on-air"><span class="dot" aria-hidden="true"></span>${esc(word)}</span>` : ''}${box('Watch page')}</div>
+  <div class="side">${on ? `<span class="watching" id="watching" aria-live="polite"></span><span class="on-air"><span class="dot" aria-hidden="true"></span>${esc(word)}</span>` : ''}${box()}</div>
 </header>`;
 }
 
@@ -286,7 +286,7 @@ const nextLine = (session, live) => {
 const about = (session) => (session.watchText ? `<p class="lv-about">${aboutHtml(session.watchText)}</p>` : '');
 
 function offBody(session, live) {
-  return `<div class="lv-lang">${box('Watch page')}</div>
+  return `<div class="lv-lang">${box()}</div>
 <section class="lv-off" id="live">
   <header class="lv-hero">
     <p class="lv-chip"><span class="dot" aria-hidden="true"></span>${esc(say('Off Air'))}</p>
@@ -316,7 +316,7 @@ const chatBox = () => `<section class="live-chat" aria-label="${esc(say('Chat'))
   <p class="live-problem" id="say-problem" hidden role="alert"></p>
   <form class="live-say" id="say" autocomplete="off">
     <label for="say-name">${esc(say('Name'))}</label>
-    <input id="say-name" name="name" maxlength="24" required placeholder="John Smith">
+    <input id="say-name" name="name" maxlength="24" required placeholder="Tom Curd">
     <div class="row"><textarea id="say-text" name="text" maxlength="500" rows="1" placeholder="${esc(say('Message'))}" aria-label="${esc(say('Message'))}"></textarea><button class="btn btn-primary" type="submit">${esc(say('Send'))}</button></div>
   </form>
 </section>`;

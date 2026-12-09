@@ -65,6 +65,7 @@ const ICON = {
   hand: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V11V4a1.5 1.5 0 0 1 3 0v7V5.5a1.5 1.5 0 0 1 3 0V13a7 7 0 0 1-7 7h-.5a6 6 0 0 1-5.2-3L3 13.5a1.6 1.6 0 0 1 2.6-1.8L8 14"/></svg>',
   dim: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>',
   leave: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>',
+  end: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>',
   reclight: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg>',
   info2: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
   mirror: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18" stroke-dasharray="2 3"/><path d="M8 8L4 12l4 4M16 8l4 4-4 4"/></svg>',
@@ -86,7 +87,7 @@ function greenRoom({ isProducer, name }) {
   if (isProducer) {
     return `
     <label class="prow"><span class="lab">${esc(say('Your name'))} ${info(say('About your name'), say('Shown to the room. Producers are never on camera.'))}</span>
-      <input id="my-name" type="text" maxlength="${LIMIT.greenRoomName}" autocomplete="name" placeholder="John Smith" value="${esc(name || '')}" aria-describedby="my-name-count">
+      <input id="my-name" type="text" maxlength="${LIMIT.greenRoomName}" autocomplete="name" placeholder="Tom Curd" value="${esc(name || '')}" aria-describedby="my-name-count">
       ${counter('my-name', LIMIT.greenRoomName, name)}
     </label>
     <span id="name-mark" hidden></span>`;
@@ -125,7 +126,7 @@ function greenRoom({ isProducer, name }) {
     </div>
     <div class="prow-pair banner-row">
       <label class="prow"><span class="lab">${esc(say('Banner title'))} ${info(say('About the banner title'), say('Main line of your name banner. Appears in the recording and stream.'))}</span>
-        <input id="my-name" type="text" maxlength="${LIMIT.greenRoomName}" autocomplete="name" placeholder="John Smith" value="${esc(name || '')}" required aria-describedby="name-problem my-name-count">
+        <input id="my-name" type="text" maxlength="${LIMIT.greenRoomName}" autocomplete="name" placeholder="Tom Curd" value="${esc(name || '')}" required aria-describedby="name-problem my-name-count">
         ${counter('my-name', LIMIT.greenRoomName, name)}
         <span class="error" id="name-problem" role="alert" hidden></span>
       </label>
@@ -144,7 +145,7 @@ function inviteTools(voices = 10) {
   return `
     <div class="rail-drawer rail-invite" id="pop-guests" hidden>
       <div class="hp-seat-new">
-        <input id="seat-name" type="text" maxlength="40" placeholder="John Smith" aria-label="${esc(say('Host name'))}">
+        <input id="seat-name" type="text" maxlength="40" placeholder="Tom Curd" aria-label="${esc(say('Host name'))}">
         <button type="button" class="hp-btn" id="seat-make" aria-label="${esc(say('Create host link'))}">${esc(say('Create Link'))}</button>
       </div>
       <ul class="seats" id="seats" aria-label="${esc(say('Host links'))}"></ul>
@@ -180,7 +181,6 @@ function hostRail({ quick = false, voices = 10, coHost = false, youtube = false 
       ${coHost ? `<p class="rail-say" id="co-host-say">${esc(say('You are recording for the main host. They resume when they return.'))}</p>` : ''}
       <button type="button" class="rail-btn rail-rec" id="record" aria-label="${esc(say('Start recording'))}">${ICON.record}<span>${esc(say('Record'))}</span></button>
       <button type="button" class="rail-btn rail-rec stop" id="stop" hidden aria-label="${esc(say('Stop recording'))}">${ICON.stop}<span>${esc(say('Stop'))}</span><span class="rail-clock" id="clock-in-button">00:00</span></button>
-      <p class="rail-note" id="stop-note" aria-live="polite"></p>
       <div class="take-files" id="take-files" hidden><h3 class="rail-h">${esc(say('Last Recording'))}</h3><ul class="uploads" id="uploads" aria-live="polite"></ul></div>
       <span id="rec-state" class="visually-hidden">${esc(say('Not recording'))}</span>
       <button type="button" class="rail-btn" id="hp-live" data-pop="pop-live" aria-expanded="false" aria-label="${esc(say('Go live'))}">${ICON.live}<span>${esc(say('Go Live'))}</span>${ICON.chevron}</button>
@@ -217,7 +217,7 @@ const markTools = () => `
       </div>
 `;
 
-function hostBar({ pictures, quick = false }) {
+function hostBar({ pictures, quick = false, canEnd = false }) {
   const options = pictures.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   const pops = `
     <div class="bar-pop" id="pop-layout" hidden role="group" aria-label="${esc(say('Layout'))}">
@@ -283,6 +283,7 @@ function hostBar({ pictures, quick = false }) {
     ${quick ? '' : ctl('open-marks', ICON.chapter, say('Chapters'), say('Chapters'), { attrs: 'data-pop="pop-marks" aria-expanded="false"' })}
     ${ctl('tips-toggle', ICON.info, say('Tips'), say('Hide Tips'), { cls: 'on', attrs: 'aria-pressed="true"' })}
     ${ctl('dim', ICON.dim, say('Dim'), say('Dim'))}
+    ${canEnd ? ctl('end', ICON.end, say('End'), say('End'), { cls: 'leave' }) : ''}
     ${ctl('leave', ICON.leave, say('Leave'), say('Leave'), { cls: 'leave' })}
     <div class="bar-pops">${pops}</div>`;
 }
@@ -305,7 +306,7 @@ function preflightSection({ quick, isHost, isProducer, coHost, name, recordingsP
        screen, the preview at the top, a row for each setting, the one
        button at the foot. -->
   <section class="preview-card" id="preflight" aria-labelledby="preflight-h">
-    <div class="page-top"><h1 id="preflight-h">${esc(quick ? say('Quick Record') : say('Green Room'))}</h1>${box('Studio')}</div>
+    <div class="page-top"><h1 id="preflight-h">${esc(quick ? say('Quick Record') : say('Green Room'))}</h1>${box()}</div>
     ${greenRoom({ isProducer, name })}
     <div class="join-row">
       ${isHost
@@ -377,9 +378,9 @@ function sidePanel({ isHost, isProducer, quick, voices, coHost, youtube }) {
       <aside class="host-panel" id="take-files" hidden aria-label="${esc(say('Your last recording'))}"><h3>${esc(say('Last Recording'))}</h3><ul class="uploads" id="uploads" aria-live="polite"></ul></aside>`;
 }
 
-function controlsFooter({ isHost, isProducer, pictures, quick }) {
+function controlsFooter({ isHost, isProducer, pictures, quick, canEnd }) {
   return `<footer class="controls">
-      ${isHost ? hostBar({ pictures, quick }) : `
+      ${isHost ? hostBar({ pictures, quick, canEnd }) : `
       <div class="my-colours-pop" id="my-colour-pop" hidden></div>
       ${!isProducer ? ctl('my-colour-btn', ICON.palette, say('Colour'), say('Banner colour'), { attrs: 'hidden' }) : ''}
       ${ctl('rec-light', ICON.reclight, say('Recording'), say('Recording'), { cls: 'rec-light', tip: say('Red while recording') })}
@@ -415,7 +416,7 @@ function recordPage({ basePath, code, token, seat, name, sessionTitle, links, th
   const isHost = seat === 'host';
   const isProducer = seat === 'producer';
   const seatWord = isHost ? (coHost ? say('Co-host') : say('Main host')) : isProducer ? say('Producer') : say('Host');
-  const a = { isHost, isProducer, quick, coHost, name, sounds, clips, voices, pictures, recordingsPath, youtube };
+  const a = { isHost, isProducer, quick, coHost, canEnd: isHost && !coHost && lasting, name, sounds, clips, voices, pictures, recordingsPath, youtube };
   const body = `
 <main class="studio${quick ? ' quick' : ''}" data-seat="${seat}">
   <span id="seat-word" hidden>${esc(seatWord)}</span><span id="status-word" hidden>${esc(say('Getting ready'))}</span><span id="clock" hidden>00:00</span>
@@ -449,7 +450,7 @@ function expiredPage({ basePath }) {
   return shell({
     basePath,
     title: say('This link has expired'),
-    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(say('Link Expired'))}</h2>${box('Studio')}</div>
+    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(say('Link Expired'))}</h2>${box()}</div>
 <p class="big-note">${esc(say('Ask the main host for a new link.'))}</p></section></main>`,
   });
 }
@@ -458,7 +459,7 @@ function roomOffPage({ basePath }) {
   return shell({
     basePath,
     title: say('Room Closed'),
-    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(say('Room Closed'))}</h2>${box('Studio')}</div>
+    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(say('Room Closed'))}</h2>${box()}</div>
 <p class="big-note">${esc(say('Try again at session time.'))}</p></section></main>`,
   });
 }
@@ -467,7 +468,7 @@ function blockedPage({ basePath }) {
   return shell({
     basePath,
     title: say('You cannot join this room'),
-    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(say('Access Removed'))}</h2>${box('Studio')}</div>
+    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(say('Access Removed'))}</h2>${box()}</div>
 <p class="big-note">${esc(say('The main host removed you. This link no longer works.'))}</p></section></main>`,
   });
 }
@@ -477,7 +478,7 @@ function openLinkPage({ basePath, problem, limit }) {
   return shell({
     basePath,
     title: full ? say('Round Table Full') : say('Link Closed'),
-    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(full ? say('Round Table Full') : say('Link Closed'))}</h2>${box('Studio')}</div>
+    body: `<main class="studio"><section class="card"><div class="page-top"><h2>${esc(full ? say('Round Table Full') : say('Link Closed'))}</h2>${box()}</div>
 <p class="big-note">${esc(full
     ? say('All {n} places are taken. Ask the main host for your own link.', { n: limit })
     : say('The main host closed this link. Ask for a new one.'))}</p></section></main>`,

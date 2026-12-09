@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.0-ff5721?style=flat-square&labelColor=1c1c1f" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/version-0.2.0-ff5721?style=flat-square&labelColor=1c1c1f" alt="Version 0.2.0" />
   <img src="https://img.shields.io/badge/licence-AGPL%20v3-7fd99a?style=flat-square&labelColor=1c1c1f" alt="AGPL v3 or later" />
   <img src="https://img.shields.io/badge/image-ghcr.io-5eb6ff?style=flat-square&labelColor=1c1c1f" alt="Image on ghcr.io" />
   <img src="https://img.shields.io/badge/dependencies-none-c2c2cc?style=flat-square&labelColor=1c1c1f" alt="No runtime dependencies" />
@@ -14,7 +14,7 @@ Talkmorphic is a podcast recording studio that runs in the browser and on a serv
 It is one Node 22 process with no npm dependencies, and a small relay for strict networks. The server keeps the files and hands them back. It never decodes, mixes or converts a recording, and nothing phones home.
 
 <p align="center">
-  <img src="docs/images/studio.png" alt="The studio room with John Smith, Tom Curd and Wendy Rind on screen and the recording controls on the right" width="100%" />
+  <img src="docs/images/studio.png" alt="The studio room with Tom Curd and Wendy Rind on screen in columns and the recording controls on the right" width="100%" />
 </p>
 
 ## How it works
@@ -74,7 +74,7 @@ The relay finds the hosts at the studio's own address. Behind a home router, put
 
 ### Locked out
 
-On the server, make a one-time link back in. It works once, for fifteen minutes, lets you set a new password, and turns the authenticator off:
+On the server, make a one-time link back in. It works once, for fifteen minutes, and lets you set a new password. It also removes every passkey, the authenticator and the recovery codes, so the next sign-in must add a new second step:
 
 ```bash
 docker compose exec talkmorphic node server.js sign-in-link
@@ -84,7 +84,9 @@ docker compose exec talkmorphic node server.js sign-in-link
 
 A new studio lays out a demo called The Cheese Podcast, with two cartoon hosts already in the room and one finished recording, so there is something to try before a real guest joins. A main host link, a host link anybody can share, a producer link, and a link per host by name open the room. The room holds eleven people: the main host and ten others.
 
-A co-host carries on recording if the main host drops out. Chapters are marked during the take and downloaded with it.
+A co-host carries on recording if the main host drops out. If the main host is not back within two minutes and nobody has taken over, the studio stops the take itself and keeps the files that reached it. Chapters are marked during the take and downloaded with it.
+
+Stop takes two presses: the first turns the button to Press Again for four seconds. Closing or reloading the main host's tab mid-take asks first, and a running take shows at the top of Recordings with a Stop of its own. Leave puts the camera and microphone down and the link keeps working, so a person can step out or come back after a crash. End, beside Leave for the main host, sends everybody out and switches the room off. Every link keeps working, and End is refused while a take runs or a file of the last one is still on its way up.
 
 <p align="center">
   <img src="docs/images/recordings.png" alt="The Recordings page listing the demo take with a video of everyone, a mix and one file per voice" width="100%" />
@@ -122,8 +124,8 @@ The studio, the host pages and the watch page come in 20 languages. The language
 - A watch page with a chat and a chat filter, a view-only address for OBS, and streaming to YouTube
 - A co-host who takes over if the main host drops out
 - Sound bites, video clips, backdrops and ad banners kept in the studio
-- A backup you download, and one made every night at 03:00 with the last seven kept
-- Sign in with a password, an authenticator code, or a passkey
+- A backup you download, sealed with a passphrase you type, and one made every night at 03:00 with the last seven kept, sealed with the studio's key
+- Sign in with a passkey, or with a password and an authenticator code or a recovery code
 - 20 languages
 - No analytics, no tracking and no update check
 
@@ -148,12 +150,16 @@ A wrong value for the hosted, storage or paid-size settings stops the server fro
 
 ## Where your data lives
 
-In Docker everything is in `/opt/talkmorphic/data` on the server; to keep it elsewhere, change that path in both places in `docker-compose.yml`. It holds the store, the recordings (`files`), the key, the relay's settings (`turn`) and the nightly backups (`backups`). The store is sealed with a key kept beside it in `data/key`. The nightly backups hold the session's details, links, chat and uploads, not the recordings.
+In Docker everything is in `/opt/talkmorphic/data` on the server; to keep it elsewhere, change that path in both places in `docker-compose.yml`. It holds the store, the recordings (`files`), the key, the relay's settings (`turn`) and the nightly backups (`backups`). The store is sealed with a key kept beside it in `data/key`. The nightly backups hold the session's details, links, chat and uploads, not the recordings, and are sealed with the same key. A nightly backup opens only with that key, so to move one to another server keep a copy of `data/key` (or `TALKMORPHIC_KEY`), or download a backup with a passphrase instead.
 
 ## Security
 
 - The store is sealed with AES-256-GCM. Passwords are hashed with scrypt.
-- Sign in with a password, plus passkeys (on by default) and an authenticator code you can turn on under Account. Adding a passkey or changing the authenticator asks for the password and the current code.
+- A password alone never signs in. Setup cannot finish, and the studio cannot be used, until a passkey or an authenticator is added, and an owner who has neither is asked to add one straight after the password. A passkey signs in on its own; otherwise the password is asked for with an authenticator code or a recovery code.
+- Adding the first second step shows 10 one-time recovery codes, once. Only their hashes are kept, each works once, and new codes made on Account void the old ones.
+- The authenticator can be turned off, and the last passkey removed, only while another second step remains.
+- Adding a passkey or changing the authenticator asks for the password and the current code.
+- Every backup is sealed before it is written, in chunks, with AES-256-GCM, so a truncated, reordered or changed file is refused. A downloaded backup is sealed with a passphrase you type (scrypt, then a key of its own for each file), and restoring asks for it. Nightly backups are sealed with the studio's key. No plain copy is ever written, not even a temporary one. Backups made before sealing can still be restored, but are never written again, and nightly backups kept from before are sealed at the next start.
 - Password guesses and room links are paced, so a flood from one address is turned away.
 - Every page carries a Content-Security-Policy that allows scripts, styles and fonts from the studio only, and refuses to be framed.
 - The container runs as an unprivileged user, with a read-only filesystem, no added privileges, and a memory, CPU and process limit.

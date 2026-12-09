@@ -338,7 +338,8 @@ test('the green room, the room, the video and the mix - in a real browser with a
     assert.ok(painted.lit > 100, `the session is drawn, not black (${painted.lit} lit samples)`);
 
     await host.click('#stop');
-    assert.equal(await host.$eval('#stop-note', (e) => e.textContent), 'Press Again');
+    assert.equal(await host.$eval('#stop > span', (e) => e.textContent), 'Press Again', 'the armed button says so itself');
+    assert.equal(await host.$eval('#stop', (e) => e.classList.contains('armed')), true);
     await host.click('#stop');
     await host.waitForSelector('#take-files:not([hidden])');
     await guest.waitForSelector('#take-files:not([hidden])');

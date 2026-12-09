@@ -20,7 +20,7 @@ const WIDTHS = [390, 1400];
 test('setup, then every host page at a phone\'s width and a desktop\'s', { skip: !chromium && 'playwright not on NODE_PATH' }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-host-browser-'));
   const app = await start({ dataDir, port: portFor(__filename), bind: '127.0.0.1', freeFloor: 0 });
-  const base = `http://127.0.0.1:${app.port}`;
+  const base = `http://localhost:${app.port}`;
   const browser = await chromium.launch();
   const errors = [];
   try {
@@ -33,7 +33,7 @@ test('setup, then every host page at a phone\'s width and a desktop\'s', { skip:
     await page.goto(base);
     assert.match(page.url(), /\/setup$/);
     assert.match(await page.textContent('body'), /Link Needed/);
-    await page.goto(announceSetup(app.store, { limits: limitsLib.fromEnv({}), port: app.port, log: () => {} }).replace('localhost', '127.0.0.1'));
+    await page.goto(announceSetup(app.store, { limits: limitsLib.fromEnv({}), port: app.port, log: () => {} }));
     await page.screenshot({ path: path.join(SCREENS, 'setup-1400.png') });
     await page.fill('#f-email', 'john@example.com');
     await page.fill('#f-password', 'short');
@@ -42,6 +42,19 @@ test('setup, then every host page at a phone\'s width and a desktop\'s', { skip:
     errors.length = 0;
     await page.fill('#f-password', PASSWORD);
     await page.click('button[type=submit]');
+    await page.waitForURL(/\/second-step$/);
+
+    await page.goto(`${base}/room`);
+    await page.waitForURL(/\/second-step$/);
+    await page.screenshot({ path: path.join(SCREENS, 'second-step-1400.png') });
+    const device = await ctx.newCDPSession(page);
+    await device.send('WebAuthn.enable');
+    await device.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    await page.click('button:has-text("Add Passkey")');
+    await page.waitForSelector('.recovery-codes');
+    assert.equal(await page.locator('.recovery-codes li').count(), 10, 'ten recovery codes, shown once');
+    await page.screenshot({ path: path.join(SCREENS, 'recovery-codes-1400.png') });
+    await page.click('a:has-text("Open Studio")');
     await page.waitForURL(/\/room$/);
 
     sessionLib.save(app.store, { title: 'The Cheese Podcast', hostName: 'John Smith' });
@@ -93,9 +106,12 @@ test('setup, then every host page at a phone\'s width and a desktop\'s', { skip:
     await page.click('form[action="/sign-out"] button');
     await page.waitForURL(/\/sign-in$/);
     await page.screenshot({ path: path.join(SCREENS, 'sign-in-1400.png') });
-    assert.ok(await page.$('#f-email') && await page.$('#f-password'));
-    assert.equal(await page.$('#f-code'), null, 'no code box while the authenticator is off');
+    assert.ok(await page.$('#f-email') && await page.$('#f-password') && await page.$('#f-code'), 'a second step is held, so a code is asked for');
     assert.ok(await page.$('[data-passkey]'), 'a passkey is offered by default');
+    const [passkeyAt, emailAt] = await Promise.all([page.locator('[data-passkey]').boundingBox(), page.locator('#f-email').boundingBox()]);
+    assert.ok(passkeyAt.y < emailAt.y, 'the passkey button comes first');
+    await page.click('[data-passkey="get"]');
+    await page.waitForURL(/\/room$/);
     assert.deepEqual(errors, [], 'no errors in the browser');
   } finally {
     await browser.close();

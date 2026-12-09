@@ -12,7 +12,7 @@ const pace = require('../lib/pace');
 const { portsFor } = require('./helpers/free-port');
 const { PASSWORD } = require('./helpers/signed-in');
 
-const PORTS = portsFor(__filename, 4);
+const PORTS = portsFor(__filename, 5);
 const SELF = limitsLib.fromEnv({});
 let next = 0;
 
@@ -56,7 +56,7 @@ test('nobody gets in without the link, and the link works once with an email of 
     assert.ok(!host.owner(b.app.store));
     assert.doesNotMatch(await (await b.call(`/setup?t=${t}`)).text(), /readonly/, 'no email is bound for a self-hosted link');
     const made = await b.call('/setup', { t, email: 'john@example.com', password: PASSWORD });
-    assert.equal(made.headers.get('location'), '/room');
+    assert.equal(made.headers.get('location'), '/second-step');
     assert.equal(host.owner(b.app.store).email, 'john@example.com');
     assert.equal(b.app.store.all('setup-link').length, 0, 'one use');
     assert.equal((await b.call('/setup', { t, email: 'other@example.com', password: PASSWORD })).headers.get('location'), '/');
@@ -71,5 +71,24 @@ test('no link is made once there is an owner, or for a hosted studio', async () 
     assert.equal(b.app.store.all('setup-link').length, 0);
     host.claim(b.app.store, { email: 'john@example.com', password: PASSWORD });
     assert.equal(announceSetup(b.app.store, { limits: SELF, port: 1, log: () => {} }), '');
+  } finally { await b.stop(); }
+});
+
+test('the health address answers 200 before anyone owns the studio, so the relay can start', async () => {
+  const b = await bench();
+  try {
+    assert.notEqual((await b.call('/sign-in')).status, 200);
+    const res = await b.call('/health');
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), 'ok\n');
+  } finally { await b.stop(); }
+});
+
+test('every answer carries Strict-Transport-Security, redirects and refusals included', async () => {
+  const b = await bench();
+  try {
+    for (const p of ['/health', '/sign-in', '/setup']) {
+      assert.equal((await b.call(p)).headers.get('strict-transport-security'), 'max-age=31536000', p);
+    }
   } finally { await b.stop(); }
 });

@@ -68,7 +68,7 @@ function createStudio({
 
   const useLive = (it) => { s.live = it; return it; };
 
-  return { signal: s.signal, store: s.store, media: s.media, openRoom: s.openRoom, oneRoom: s.oneRoom, theRoom: s.theRoom, handleRequest, handleUpgrade, useLive, close: () => { for (const r of [...s.relays.values()]) r.stop(); s.signal.close(); } };
+  return { signal: s.signal, store: s.store, media: s.media, openRoom: s.openRoom, oneRoom: s.oneRoom, theRoom: s.theRoom, endRoom: s.endRoom, handleRequest, handleUpgrade, useLive, close: () => { for (const r of [...s.relays.values()]) r.stop(); s.signal.close(); } };
 }
 
 module.exports = { createStudio };

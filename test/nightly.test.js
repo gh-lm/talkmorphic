@@ -5,7 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const { Readable } = require('node:stream');
 const nightly = require('../lib/nightly');
+const backupLib = require('../lib/backup');
 const { start } = require('../server');
 const { portFor } = require('./helpers/free-port');
 const { signedIn } = require('./helpers/signed-in');
@@ -73,4 +76,41 @@ test('a kept backup downloads and restores from Settings, and no other name reac
     }
     assert.equal(nightly.fileOf(b.dataDir, '../store/owner.json'), null);
   } finally { await b.stop(); }
+});
+
+test('a nightly backup is sealed with the studio key, opens only with it, and leaves no plain or part file', async () => {
+  const b = await bench();
+  try {
+    const { store, media } = b.app;
+    require('../lib/session').save(store, { title: 'The Cheese Podcast' });
+    await nightly.run(b.dataDir, store, media, at('02', '03:00'));
+    assert.deepEqual(fs.readdirSync(path.join(b.dataDir, 'backups')), ['nightly-2026-12-02_03-00-00.tmbk']);
+    const bytes = fs.readFileSync(path.join(b.dataDir, 'backups', 'nightly-2026-12-02_03-00-00.tmbk'));
+    assert.ok(bytes.subarray(0, 6).equals(Buffer.from('TMBK2\n')));
+    assert.equal(bytes.includes(Buffer.from('Cheese')), false, 'the title is not readable');
+    assert.notEqual(bytes[6], 2, 'the studio key, not a passphrase');
+    const other = crypto.randomBytes(32);
+    await assert.rejects(backupLib.restore(store, media, Readable.from([bytes]), { seal: { key: other } }), (e) => e.status === 422 && e.message === 'Wrong key or damaged file');
+    assert.equal((await backupLib.restore(store, media, Readable.from([bytes]), { seal: { key: store.key } })).recordings, 0);
+  } finally { await b.stop(); }
+});
+
+test('a backup kept from before sealing is sealed at the next start, a stray part file goes, and it still restores', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-nightly-old-'));
+  fs.mkdirSync(path.join(dataDir, 'backups'));
+  const old = path.join(dataDir, 'backups', 'nightly-2026-12-01_03-00-00.tmbk');
+  const archive = require('node:zlib').gzipSync(Buffer.from('TMBK1\n'));
+  fs.writeFileSync(old, archive);
+  fs.writeFileSync(`${old}.part`, 'half a plain file');
+  const app = await start({ dataDir, port: portFor(__filename), bind: '127.0.0.1', freeFloor: 0 });
+  try {
+    assert.deepEqual(fs.readdirSync(path.join(dataDir, 'backups')), ['nightly-2026-12-01_03-00-00.tmbk']);
+    const sealed = fs.readFileSync(old);
+    assert.ok(sealed.subarray(0, 6).equals(Buffer.from('TMBK2\n')));
+    const opened = [];
+    await require('node:stream/promises').pipeline(Readable.from([sealed]), require('../lib/crypt').openStream({ key: app.store.key }), new (require('node:stream').Writable)({ write(c, e, cb) { opened.push(c); cb(); } }));
+    assert.deepEqual(Buffer.concat(opened), archive, 'the same archive inside');
+    await nightly.sealKept(dataDir, app.store.key);
+    assert.deepEqual(fs.readFileSync(old), sealed, 'a sealed file is left alone');
+  } finally { await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); }
 });

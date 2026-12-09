@@ -29,6 +29,9 @@ const BASES = {
   'setup-link.test.js': 7580,
   'lang-switch.test.js': 7600,
   'lang-browser.test.js': 7620,
+  'second-step.test.js': 7640,
+  'take-end.test.js': 7660,
+  'studio-end.test.js': 7680,
 };
 
 (() => {

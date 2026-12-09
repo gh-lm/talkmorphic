@@ -36,11 +36,18 @@ function storageOf(media, limits) {
   return { used: media.used(), cap: media.capBytes, capGb: limits.storageGb, trialPaidGb: limits.trialPaidGb };
 }
 
-function recordings(k, { media, dataDir }, req, res, p) {
+const takeRoom = (studio) => [...studio.signal.rooms.values()].find((r) => r.recording) || null;
+
+function recordings(k, { media, dataDir, studio }, req, res, p) {
   const { store } = k;
+  if (p === '/recordings/stop' && req.method === 'POST') {
+    const r = takeRoom(studio);
+    if (r) studio.signal.stopTake(r);
+    return k.go(res, '/recordings');
+  }
   if (p === '/recordings' && req.method === 'GET') {
     const list = store.all('recordings').slice().sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
-    return k.send(res, 200, pages.recordings({ ...k.shell(), list, free: freeSpace(dataDir), storage: storageOf(media, k.limits), session: sessionLib.get(store) }));
+    return k.send(res, 200, pages.recordings({ ...k.shell(), live: Boolean(takeRoom(studio)), list, free: freeSpace(dataDir), storage: storageOf(media, k.limits), session: sessionLib.get(store) }));
   }
   const rm = /^\/recordings\/([\w-]+)\/(files\/([\w-]+)|chapters\.json|delete)$/.exec(p);
   if (!rm) return false;
@@ -79,6 +86,10 @@ async function roomPost(k, studio, req, res, p, draw) {
   if (p === '/room/open') {
     const made = studio.oneRoom();
     return k.go(res, `/studio/r/${made.code}?t=${made.hostToken}`);
+  }
+  if (p === '/room/end') {
+    const why = studio.endRoom();
+    return k.json(res, why ? 409 : 200, why ? { reason: why } : { ok: true });
   }
   const f = await readBody(req, { limit: 4096 });
   if (p === '/room/state') { studio.signal.setShut(ensure().code, f.get('on') !== '1'); return k.answer(f, res, '', '/room'); }

@@ -13,6 +13,8 @@
 .file-row > span:first-child { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
 .file-row .inline-form { margin: 0; }
 .totp-secret { font-size: 1.05rem; letter-spacing: .04em; overflow-wrap: anywhere; }
+.recovery-codes { list-style: none; margin: 0 0 16px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px 16px; }
+.recovery-codes code { font-size: 1.05rem; letter-spacing: .04em; }
 .code-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .code-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .logo-preview { border-radius: var(--radius); object-fit: contain; background: var(--muted); }
@@ -60,6 +62,7 @@
 @media (max-width: 900px) { .host-grid > .row-1-2, .host-grid > .row-even, .host-grid > .row-2-1, .host-grid > .row-3 { grid-template-columns: minmax(0, 1fr); } }
 #youtube .field input { width: 100%; max-width: none; }
 #backup .two-col { align-items: start; }
+#backup .stacked-form { grid-template-columns: minmax(0, 1fr); }
 .backup-download { align-items: center; justify-content: space-between; padding-top: 30px; }
 .inline-upload { width: 100%; }
 .yt-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; width: 100%; }

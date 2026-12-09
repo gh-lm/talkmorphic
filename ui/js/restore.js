@@ -33,10 +33,13 @@
     if (!file) { say(form, tmSay('Choose a file')); return; }
     say(form, "");
     button.disabled = true;
+    var headers = { "Content-Type": "application/octet-stream", "X-Requested-With": "XMLHttpRequest", "Accept": "application/json" };
+    var pass = form.querySelector('input[name="passphrase"]');
+    if (pass && pass.value) headers["X-Passphrase"] = encodeURIComponent(pass.value);
     fetch(form.getAttribute("action"), {
       method: "POST",
       body: file,
-      headers: { "Content-Type": "application/octet-stream", "X-Requested-With": "XMLHttpRequest", "Accept": "application/json" },
+      headers: headers,
       credentials: "same-origin",
     })
       .then(function (res) {

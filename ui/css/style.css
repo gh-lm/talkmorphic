@@ -2029,6 +2029,8 @@ html:has(body.studio-page), body.studio-page { margin: 0; background: var(--bg);
 .studio-page .ctl.on, .studio-page .ctl.active { color: var(--fg); }
 .studio-page .ctl.leave { background: var(--raised); border-color: var(--raised-border); color: var(--fg); }
 .studio-page .ctl.leave:hover { border-color: var(--accent); }
+.studio-page .ctl.leave.armed { background: var(--on-picture); border-color: var(--state-bad); color: var(--state-bad); }
+.studio-page .controls #end { min-width: 5.5rem; }
 .studio-page .ctl.rec-light { cursor: default; color: var(--muted-fg); border-color: var(--border); }
 .studio-page .ctl.rec-light.on { color: var(--state-bad); border-color: var(--state-bad); }
 .studio-page .controls, .studio-page .host-panel { transition: opacity 250ms ease; }
@@ -2266,6 +2268,7 @@ body.studio-page.no-tips #tipBubble { display: none !important; }
 .studio-page .rail-rec { min-height: 52px; font-size: 16px; }
 .studio-page .rail-rec.stop { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .studio-page .rail-rec.stop:hover { filter: brightness(1.08); }
+.studio-page .rail-rec.stop.armed { background: var(--on-picture); border-color: var(--state-bad); color: var(--state-bad); }
 .studio-page .rail-rec.stop .rail-clock { color: inherit; }
 .studio-page .rail-clock { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--muted-fg); }
 .studio-page .rail-note { margin: 0; font-size: .875rem; color: var(--muted-fg); }

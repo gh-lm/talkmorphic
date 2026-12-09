@@ -67,14 +67,11 @@ test('the main host\'s choice is kept on their account and follows them to anoth
     assert.equal(langOf(page), 'fr', 'the account wins over the browser');
     assert.match(page, new RegExp(`<h1>${FR.Settings}</h1>`));
     assert.match(page, /<summary aria-label="[^"]+: Français">/);
-    const note = /<p class="lang-ai">([^<]+) <a href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+)<\/a><\/p>/.exec(page);
+    const note = /<p class="lang-ai">([^<]+) <a href="([^"]+)">([^<]+)<\/a><\/p>/.exec(page);
     assert.ok(note, 'a translated page says AI wrote it');
     assert.equal(note[1], FR['Translated by AI.']);
     assert.equal(note[3], FR['Report a Mistake']);
-    const report = new URL(note[2].replace(/&amp;/g, '&'));
-    assert.equal(report.origin + report.pathname, 'https://github.com/gh-lm/talkmorphic/issues/new');
-    assert.equal(report.searchParams.get('title'), 'Translation mistake (fr)');
-    assert.equal(report.searchParams.get('body'), `Page: ${FR.Settings}\nLanguage: fr (Français)\n\nWhat is wrong:\n`, 'the page and the language, nothing personal');
+    assert.equal(note[2], 'https://talkmorphic.com/translate?lang=fr', 'the language and nothing else, in the same tab');
 
     const words = wordsOf(page);
     assert.equal(words.lang, 'fr');
@@ -100,8 +97,8 @@ test('a guest joining the studio gets the box, in their browser\'s language, and
     assert.equal(langOf(green), 'de');
     assert.equal(boxCount(green), 20, 'the green room has the box');
     assert.match(green, new RegExp(`<div class="page-top"><h1 id="preflight-h">${DE['Green Room']}</h1><details class="lang-menu">`));
-    assert.match(green, /body=Page%3A\+Studio%0A/, 'the report names the studio, never the link');
     const report = decodeURIComponent(/<p class="lang-ai">[^<]+<a href="([^"]+)"/.exec(green)[1]);
+    assert.equal(report, 'https://talkmorphic.com/translate?lang=de');
     assert.ok(!report.includes(token) && !report.includes(code), 'the guest\'s link is in no report');
     assert.equal(wordsOf(green).lang, 'de');
 

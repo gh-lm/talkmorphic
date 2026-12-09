@@ -59,7 +59,7 @@ test('adding a passkey signs every other browser out and keeps this one in', asy
     const options = JSON.parse((await b.post('/account/passkeys/options')).text).options;
     const added = await b.post('/account/passkeys', { name: 'Laptop', current: PASSWORD, ...makePasskey(options, b.base) });
     assert.equal(added.where, '/account#passkeys');
-    assert.equal(b.app.store.all('passkeys').length, 1);
+    assert.equal(b.app.store.all('passkeys').length, 2, 'beside the one the helper left');
     assert.equal(other(), false, 'the other browser is signed out');
     assert.equal((await b.post('/account/authenticator/new')).where, '/account#authenticator', 'this browser is still in');
   } finally { await b.stop(); }

@@ -1,4 +1,4 @@
-// Passkeys in the browser: making one on Settings, and signing in with one
+// Passkeys in the browser: making one on Account or at the second step, and
 
 (function () {
   var pkc = window.PublicKeyCredential;

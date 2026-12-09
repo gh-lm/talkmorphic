@@ -71,6 +71,14 @@ function languageDoor(store, door) {
   return { choose, langOf };
 }
 
+function guardHeaders(res) {
+  csp.guard(res);
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=()');
+}
+
 function start({ dataDir = process.env.DATA_DIR || path.join(__dirname, 'data'), port = Number(process.env.PORT) || 3000, bind = process.env.BIND || '0.0.0.0', spawn, freeFloor, withDemo = false, limits = limitsLib.fromEnv() } = {}) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const store = new Store(path.join(dataDir, 'store'), { key: crypt.loadKey(dataDir) });
@@ -91,10 +99,7 @@ function start({ dataDir = process.env.DATA_DIR || path.join(__dirname, 'data'),
   const words = languageDoor(store, hostDoor);
 
   async function handle(req, res) {
-    csp.guard(res);
-    res.setHeader('Referrer-Policy', 'same-origin');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=()');
+    guardHeaders(res);
     const p = new URL(req.url, 'http://x').pathname;
     if ((req.method === 'GET' || req.method === 'HEAD') && STATIC[p]) return serveFile(req, res, ...STATIC[p]);
     const js = /^\/ui\/js\/([a-z-]+)\.js$/.exec(p);
@@ -107,6 +112,7 @@ function start({ dataDir = process.env.DATA_DIR || path.join(__dirname, 'data'),
 
   async function route(req, res, p) {
     if (p.startsWith('/ui/gen/')) return pageFiles.serve(req, res, p.slice('/ui/gen/'.length));
+    if (p === '/health') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('ok\n'); }
     if (p === '/robots.txt') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('User-agent: *\nDisallow: /\n'); }
     if (p === '/live/logo' && req.method === 'GET') {
       const session = sessionLib.get(store);
@@ -135,8 +141,9 @@ function start({ dataDir = process.env.DATA_DIR || path.join(__dirname, 'data'),
 
   const stopChores = chores(dataDir, store, media);
 
-  const ready = withDemo ? demo.seed(store, media).catch((err) => console.error(`talkmorphic: the demo could not be laid out (${err.message})`)) : Promise.resolve();
-  return ready.then(() => new Promise((resolve) => {
+  const sealed = nightly.sealKept(dataDir, store.key).catch((err) => console.error(`talkmorphic: a kept backup could not be sealed (${err.message})`));
+  const ready = withDemo ? demo.seed(store, media).then((laid) => laid || demo.refresh(store, media)).catch((err) => console.error(`talkmorphic: the demo could not be laid out (${err.message})`)) : Promise.resolve();
+  return Promise.all([sealed, ready]).then(() => new Promise((resolve) => {
     server.listen(port, bind, () => {
       resolve({
         server, store, media, studio, live, port: server.address().port,

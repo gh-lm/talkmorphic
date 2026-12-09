@@ -33,4 +33,4 @@ This covers Talkmorphic itself: the Node program, its pages and the Dockerfile a
 
 ## What is already in place
 
-So a report can focus on what is new, the [Security section of the README](README.md#security) lists what is built in: a sealed store, scrypt password hashing, passkeys and an authenticator code, paced sign-in, a strict Content-Security-Policy, and a locked-down container.
+So a report can focus on what is new, the [Security section of the README](README.md#security) lists what is built in: a sealed store, scrypt password hashing, a required second step (a passkey or an authenticator, with one-time recovery codes), sealed backups, paced sign-in, a strict Content-Security-Policy, and a locked-down container.

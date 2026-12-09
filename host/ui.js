@@ -20,6 +20,7 @@ const PATHS = {
   open: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   play: '<path d="M8 5v14l11-7z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   view: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   live: '<circle cx="12" cy="12" r="2.2"/><path d="M8 8a5.6 5.6 0 0 0 0 8M16 8a5.6 5.6 0 0 1 0 8M5 5a9.9 9.9 0 0 0 0 14M19 5a9.9 9.9 0 0 1 0 14"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
@@ -88,7 +89,7 @@ ${MENU.map((i) => navLink(i, active)).join('\n')}
       </div>
     </aside>
     <main id="main-content" class="content panel">
-${demo ? demoBar(active) : ''}<div class="page-top"><h1>${esc(title)}</h1>${box(title)}</div>
+${demo ? demoBar(active) : ''}<div class="page-top"><h1>${esc(title)}</h1>${box()}</div>
 ${body}
     </main>
     <nav class="phone-bar" aria-label="${esc(say('Main, short'))}">${phone}<a class="phone-bar__item${active === 'account' ? ' is-active' : ''}" href="/account"><span class="phone-bar__icon">${icon('account')}</span><span>${esc(say('Account'))}</span></a></nav>
@@ -101,7 +102,7 @@ function door({ title, accent, body, js = [], tip = '' }) {
   return `${head(title, accent, tip ? ['tip', ...js] : js)}
 <body>
 <main class="door" id="content"><section class="card">
-<div class="door-top"><p class="door-brand">${MARK}<span>Talkmorphic</span></p>${box(title)}</div>
+<div class="door-top"><p class="door-brand">${MARK}<span>Talkmorphic</span></p>${box()}</div>
 <h1>${esc(title)}${tip ? ` ${info(say('About {title}', { title }), tip)}` : ''}</h1>
 ${body}
 </section></main>

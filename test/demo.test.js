@@ -112,3 +112,27 @@ test('a demo that fails to lay out never stops the studio starting', async () =>
     await s.close();
   } finally { demo.seed = real; console.error = quiet; fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a studio still showing an older demo gets the current one in its place, and keeps the host\'s own', async () => {
+  const { store, media } = bench();
+  await demo.seed(store, media, { now: NOW });
+  const rec = store.all('recordings')[0];
+  store.put('recordings', { ...rec, host: 'John Smith', guests: [{ name: 'Amy Clark', seat: 'guest' }], tracks: rec.tracks.map((t, i) => ({ ...t, name: ['John Smith', 'Amy Clark'][i] })), durationMs: 60000 });
+  const own = await media.save({ accountId: sessionLib.OWNER, source: png(), name: 'Mine.png', kind: 'image', role: 'logo', browser: true });
+  assert.equal(await demo.refresh(store, media, { now: NOW }), true);
+  const recs = store.all('recordings');
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].host, 'Tom Curd');
+  assert.deepEqual(recs[0].tracks.map((t) => t.name), ['Tom Curd', 'Wendy Rind']);
+  assert.ok(media.get(own.id), 'the host\'s own file stays');
+  assert.equal(demo.shown(store), true);
+  assert.equal(await demo.refresh(store, media, { now: NOW }), false, 'the current demo is left alone');
+});
+
+test('a cleared demo is never brought back', async () => {
+  const { store, media } = bench();
+  await demo.seed(store, media, { now: NOW });
+  demo.clear(store, media);
+  assert.equal(await demo.refresh(store, media, { now: NOW }), false);
+  assert.equal(store.all('recordings').length, 0);
+});

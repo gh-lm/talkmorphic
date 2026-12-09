@@ -3,6 +3,7 @@
 const settingsLib = require('../lib/settings');
 const sessionLib = require('../lib/session');
 const nightly = require('../lib/nightly');
+const host = require('../lib/host');
 const turn = require('../lib/turn');
 const demo = require('../lib/demo');
 const zone = require('../lib/zone');
@@ -80,6 +81,8 @@ function saveTime(k, f, res) {
 }
 
 function saveOptions(k, dataDir, f, res, media) {
+  const kept = f.get('passkeys') === '1' ? '' : host.keysOffProblem(k.store);
+  if (kept) return f.get('live') === '1' ? k.json(res, 422, { error: say(kept) }) : settingsPage(k, media, res, { options: kept }, 422);
   settingsLib.write(k.store, { passkeys: f.get('passkeys') === '1', relay: f.get('relay') === '1' });
   try { if (turn.bundled(k.store)) turn.writeConfig(dataDir, k.store); } catch {
     return f.get('live') === '1' ? k.json(res, 422, { error: say(RESTART) }) : settingsPage(k, media, res, { options: RESTART }, 422);

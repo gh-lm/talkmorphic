@@ -809,6 +809,49 @@ test('the room writes no title attribute: its own tip is the only one', () => {
   }
 });
 
+test('a take whose main host never comes back is stopped and kept by the room itself', async () => {
+  const dir = tmp();
+  const s = await start({ dataDir: dir, port: 0, handoverMs: 300 });
+  const log = [];
+  const was = console.log;
+  console.log = (...a) => { log.push(a.join(' ')); };
+  try {
+    const tok = (u) => new URL(u).searchParams.get('t');
+    const host = await join(s, tok(s.hostUrl));
+    await host.next('welcome');
+    const guest = await join(s, ownSeat(s));
+    const w = await guest.next('welcome');
+    guest.send({ type: 'ready', ready: true });
+    host.send({ type: 'admit', peer: w.peerId });
+    await guest.next('admitted');
+    host.send({ type: 'record' });
+    await guest.next('record');
+    host.close();
+    await guest.next('host-away');
+    const stopped = await guest.next('stop', 3000);
+    assert.ok(stopped.recordingId, 'the stop names the record, so the guest\'s file can go up under it');
+    const rec = s.studio.store.get(stopped.recordingId);
+    assert.ok(rec && rec.state === 'stopped' && rec.roomCode === s.code, 'a record is written');
+    assert.equal(s.studio.signal.room(s.code).recording, false);
+    assert.equal(log.filter((l) => /did not come back/.test(l)).length, 1, 'one line in the log');
+  } finally { console.log = was; await s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a main host gone past the hand-over wait still has time to come back before the take stops', async () => {
+  const dir = tmp();
+  const s = await start({ dataDir: dir, port: 0, handoverMs: 300 });
+  try {
+    const tok = (u) => new URL(u).searchParams.get('t');
+    const host = await join(s, tok(s.hostUrl));
+    await host.next('welcome');
+    host.send({ type: 'record' });
+    await host.next('record');
+    host.close();
+    await new Promise((r) => setTimeout(r, 900));
+    assert.equal(s.studio.signal.room(s.code).recording, true, 'three hand-over waits on, the take still runs');
+  } finally { await s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a co-host carries on when the main host drops out mid-take, and steps back when they return', async () => {
   const dir = tmp();
   const s = await start({ dataDir: dir, port: 0, handoverMs: 300 });

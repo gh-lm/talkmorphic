@@ -1,6 +1,10 @@
 'use strict';
 
 const backupLib = require('../lib/backup');
+const crypt = require('../lib/crypt');
+const pace = require('../lib/pace');
+const passwords = require('../lib/passwords');
+const { body: readBody } = require('../lib/body');
 const ui = require('./ui');
 const zone = require('../lib/zone');
 const sessionLib = require('../lib/session');
@@ -10,6 +14,8 @@ const { say } = require('../lib/say');
 
 const { card, field, button, esc } = ui;
 
+const PASSPHRASE_HEADER = 'x-passphrase';
+const DIFFER = say.key('Passphrases differ');
 const DRAIN_MAX = 16 * 1024 * 1024;
 const DRAIN_MS = 5000;
 
@@ -35,7 +41,19 @@ async function refuse(k, req, res, err) {
   return k.send(res, status, { error: words }, 'application/json; charset=utf-8', { Connection: 'close' });
 }
 
-async function download(k, { store, media }, req, res, query) {
+const slow = () => pace.limited('backup', 'owner', { burst: 10, perHour: 60 });
+
+function passphraseOf(req) {
+  const raw = req.headers[PASSPHRASE_HEADER];
+  if (typeof raw !== 'string' || !raw || raw.length > 8 * crypt.PASSPHRASE_MAX) return undefined;
+  try { const p = decodeURIComponent(raw); return p.length <= crypt.PASSPHRASE_MAX ? p : undefined; } catch { return undefined; }
+}
+
+async function download(k, { store, media, page }, req, res) {
+  const f = await readBody(req, { limit: 8192 });
+  const passphrase = f.get('passphrase');
+  const problem = slow() ? pace.SLOW : passwords.lengthProblem(passphrase) || (passphrase === f.get('again') ? '' : DIFFER);
+  if (problem) return page({ passphrase: problem }, 422);
   const day = zone.fileStamp(new Date().toISOString(), sessionLib.get(store).timeZone, true);
   const ready = () => res.writeHead(200, {
     'Content-Type': 'application/octet-stream',
@@ -44,21 +62,22 @@ async function download(k, { store, media }, req, res, query) {
     'X-Content-Type-Options': 'nosniff',
   });
   try {
-    await backupLib.write(store, media, res, { recordings: query.get('recordings') === '1', ready });
+    await backupLib.write(store, media, res, { recordings: f.get('recordings') === '1', ready, seal: { passphrase } });
   } catch (err) {
     if (res.headersSent) { res.destroy(); return true; }
-    return k.send(res, err.status || 500, { error: err.status ? say(err.message) : say('Failed') }, 'application/json; charset=utf-8');
+    return page({ passphrase: err.status ? err.message : say.key('Failed') }, err.status || 500);
   }
   return true;
 }
 
 async function backup(k, parts, req, res, p) {
-  if (p === '/settings/backup' && req.method === 'GET') return download(k, parts, req, res, new URL(req.url, 'http://x').searchParams);
+  if (p === '/settings/backup' && req.method === 'POST') return download(k, parts, req, res);
   const kept = /^\/settings\/backups\/([\w.-]+)(\/restore)?$/.exec(p);
   if (kept) return keptBackup(k, parts, req, res, kept[1], Boolean(kept[2]));
   if (p === '/settings/restore' && req.method === 'POST') {
     try {
-      const done = await backupLib.restore(parts.store, parts.media, req);
+      if (slow()) throw Object.assign(new Error(pace.SLOW), { status: 429 });
+      const done = await backupLib.restore(parts.store, parts.media, req, { seal: { key: parts.store.key, passphrase: passphraseOf(req) } });
       return k.json(res, 200, { ok: true, files: done.files, recordings: done.recordings });
     } catch (err) { return refuse(k, req, res, err); }
   }
@@ -74,7 +93,7 @@ async function keptBackup(k, parts, req, res, name, restoring) {
     return true;
   }
   if (!restoring || req.method !== 'POST') return false;
-  try { await backupLib.restore(parts.store, parts.media, fs.createReadStream(file)); } catch (err) {
+  try { await backupLib.restore(parts.store, parts.media, fs.createReadStream(file), { seal: { key: parts.store.key } }); } catch (err) {
     return parts.page({ nightly: err.status ? err.message : say.key('Restore failed') }, err.status || 500);
   }
   return k.go(res, '/settings#backup');
@@ -88,12 +107,16 @@ ${skipped ? `<p class="error">${esc(say('Skipped {day}: disk full', { day: zone.
 }
 
 function backupCard(kept = {}) {
-  const download = `<form method="get" action="/settings/backup" class="inline-upload backup-download">
+  const download = `<form method="post" action="/settings/backup" class="stacked-form backup-download">
 <div class="field switch-row"><label class="switch" for="s-recordings"><input type="checkbox" id="s-recordings" name="recordings" value="1"><span class="track" aria-hidden="true"></span><span>${esc(say('Include Recordings'))}</span></label></div>
+${field({ label: say('Passphrase'), name: 'passphrase', type: 'password', autocomplete: 'new-password', required: true, maxlength: crypt.PASSPHRASE_MAX, id: 'f-backup-passphrase', error: kept.passphrase })}
+${field({ label: say('Repeat Passphrase'), name: 'again', type: 'password', autocomplete: 'new-password', required: true, maxlength: crypt.PASSPHRASE_MAX, id: 'f-backup-again' })}
 ${button({ label: say('Download Backup'), kind: 'secondary' })}
 </form>`;
-  const restore = `<form method="post" action="/settings/restore" data-restore>
-<div class="inline-upload">${field({ label: say('Backup File'), name: 'file', type: 'file', accept: '.tmbk' })}${button({ label: say('Restore'), kind: 'secondary', confirm: say('Wipe and Restore') }).replace('<button ', '<button data-wipe ')}</div>
+  const restore = `<form method="post" action="/settings/restore" class="stacked-form" data-restore>
+${field({ label: say('Backup File'), name: 'file', type: 'file', accept: '.tmbk' })}
+${field({ label: say('Passphrase'), name: 'passphrase', type: 'password', autocomplete: 'off', maxlength: crypt.PASSPHRASE_MAX, id: 'f-restore-passphrase' })}
+${button({ label: say('Restore'), kind: 'secondary', confirm: say('Wipe and Restore') }).replace('<button ', '<button data-wipe ')}
 <p class="error" id="f-file-error" role="alert">&nbsp;</p>
 </form>`;
   return card({ id: 'backup', title: say('Backup'), wide: true, tip: say('Restore wipes everything here: recordings, settings and links.\nThe studio goes back to the moment the backup was made.\nA backup is made here every night at 03:00; the last 7 are kept.'), body: `<div class="two-col">${download}${restore}</div>\n${keptList(kept)}` });

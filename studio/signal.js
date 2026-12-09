@@ -19,6 +19,7 @@ const HOLD_MAX_MS = 30 * 24 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 const LASTING_MS = 50 * 365 * DAY_MS;
 const HANDOVER_MS = 20 * 1000;
+const STOP_AFTER_WAITS = 6;
 const CO_LINK_AFTER_MS = 2 * 60 * 1000;
 
 const { PALETTE } = look;
@@ -220,6 +221,16 @@ class Signal extends EventEmitter {
     if (room.shut && !shut && room.openLink) room.openLink.used = 0;
     room.shut = Boolean(shut);
     this._keep(room);
+  }
+
+  endRoom(roomCode) {
+    const room = this.rooms.get(roomCode);
+    if (!room || !room.lasting) return false;
+    this._noLongerAway(room);
+    for (const p of [...room.peers.values()]) this._drop(room, p, 4009, 'the main host ended the room');
+    room.open = false;
+    this.setShut(roomCode, true);
+    return true;
   }
 
   groupToken(roomCode) {
@@ -574,7 +585,18 @@ class Signal extends EventEmitter {
     room.away.over = true;
     if (room.handover) return;
     const co = this._coHostHere(room);
-    if (!co) return;
+    if (!co) {
+      const left = room.away.since + this.handoverMs * STOP_AFTER_WAITS - this.now();
+      if (left > 0) {
+        room.away.timer = setTimeout(() => this._handOver(room), left);
+        if (room.away.timer.unref) room.away.timer.unref();
+        return;
+      }
+      this._noLongerAway(room);
+      console.log(`studio: the main host did not come back; the take in room ${room.code} was stopped and kept`);
+      this.stopTake(room);
+      return;
+    }
     const lostAt = room.away.since;
     this._noLongerAway(room);
     for (const [h, t] of this.tokens) if (t.code === room.code && t.co) this.tokens.delete(h);
@@ -974,19 +996,21 @@ class Signal extends EventEmitter {
         this._broadcast(room, { type: 'record', at: room.startedAt });
         this.emit('record', room);
         return;
-      case 'stop': {
+      case 'stop':
         if (peer.seat !== 'host') throw new Error('only the main host stops');
-        if (!room.recording) return;
-        room.recording = false;
-        room.stoppedAt = this.now();
-        const snapshot = this.takeSnapshot(room);
-        this.emit('stop', room, snapshot);
-        this._broadcast(room, { type: 'stop', at: room.stoppedAt, recordingId: room.recordingId });
+        this.stopTake(room);
         return;
-      }
       default:
         return this._handleTake(room, peer, msg, canDirect);
     }
+  }
+
+  stopTake(room) {
+    if (!room.recording) return;
+    room.recording = false;
+    room.stoppedAt = this.now();
+    this.emit('stop', room, this.takeSnapshot(room));
+    this._broadcast(room, { type: 'stop', at: room.stoppedAt, recordingId: room.recordingId });
   }
 
   _handleTake(room, peer, msg, canDirect) {
@@ -1072,7 +1096,10 @@ class Signal extends EventEmitter {
 
   close() {
     clearInterval(this.sweeper);
-    for (const room of this.rooms.values()) for (const p of room.peers.values()) p.conn.close(1001, 'server closing');
+    for (const room of this.rooms.values()) {
+      this._noLongerAway(room);
+      for (const p of room.peers.values()) p.conn.close(1001, 'server closing');
+    }
   }
 }
 

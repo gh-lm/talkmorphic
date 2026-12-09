@@ -17,7 +17,7 @@ services:
     cpus: 2.0
     pids_limit: 200
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/sign-in"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
       interval: 30s
     logging:
       driver: json-file

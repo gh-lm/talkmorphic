@@ -11,36 +11,13 @@ const host = require('../lib/host');
 const totp = require('../lib/totp');
 const pace = require('../lib/pace');
 const sessionLib = require('../lib/session');
-const { portsFor } = require('./helpers/free-port');
+const { benchFor } = require('./helpers/host-bench');
 const { signedIn, EMAIL, PASSWORD } = require('./helpers/signed-in');
 const { wav, png } = require('./helpers/sounds');
 const { WORDS } = require('../lib/chat-words-default');
 const demo = require('../lib/demo');
 
-const PORTS = portsFor(__filename, 20);
-let next = 0;
-
-async function bench() {
-  pace.reset();
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-host-'));
-  const app = await start({ dataDir, port: PORTS[next++], bind: '127.0.0.1', freeFloor: 0 });
-  const base = `http://127.0.0.1:${app.port}`;
-  let cookie = '';
-  const call = async (p, { method = 'GET', form, body, origin = base, headers = {} } = {}) => {
-    const h = { ...headers, ...(cookie ? { cookie } : {}), ...(method === 'POST' && origin ? { origin } : {}) };
-    let sent = body;
-    if (form) { sent = new URLSearchParams(form).toString(); h['content-type'] = 'application/x-www-form-urlencoded'; }
-    const res = await fetch(base + p, { method, headers: h, body: sent, redirect: 'manual' });
-    const set = res.headers.get('set-cookie');
-    if (set) cookie = set.split(';')[0].endsWith('=') ? '' : set.split(';')[0];
-    return { status: res.status, where: res.headers.get('location'), text: await res.text(), headers: res.headers };
-  };
-  return {
-    app, base, dataDir, call,
-    useCookie: (c) => { cookie = c; },
-    stop: async () => { await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); },
-  };
-}
+const bench = benchFor(__filename);
 
 test('the first opener gives an email and picks a password, and is in', async () => {
   const b = await bench();
@@ -61,9 +38,10 @@ test('the first opener gives an email and picks a password, and is in', async ()
     assert.match(odd.text, /Enter an email address/);
     assert.equal((await b.call('/setup', { method: 'POST', form: { t, email: `${'j'.repeat(250)}@example.com`, password: PASSWORD } })).status, 422, 'a long address is refused, not cut short');
     const made = await b.call('/setup', { method: 'POST', form: { t, email: EMAIL, password: PASSWORD } });
-    assert.equal(made.where, '/room');
+    assert.equal(made.where, '/second-step', 'a password alone opens nothing but the page to add a second step');
     assert.equal(settingsOrigin(b), b.base, 'the address the studio was set up on is kept, for passkeys and the links to share');
-    assert.equal((await b.call('/room')).status, 200);
+    assert.equal((await b.call('/room')).where, '/', 'the studio cannot be used yet');
+    assert.equal((await b.call('/second-step')).status, 200);
     assert.equal(host.codeOn(b.app.store), false, 'no authenticator until the main host adds one');
     b.useCookie('');
     assert.equal((await b.call('/setup')).where, '/');
@@ -74,20 +52,30 @@ test('the first opener gives an email and picks a password, and is in', async ()
 
 const settingsOrigin = (b) => require('../lib/settings').read(b.app.store).origin;
 
-test('sign-in is the email and password, and the code too once an authenticator is on', async () => {
+test('sign-in is the passkey first, then the email, password and a code: the authenticator\'s or a recovery code', async () => {
   const b = await bench();
   try {
     signedIn(b.app.store);
     const page = await b.call('/sign-in');
-    assert.doesNotMatch(page.text, /name="code"/, 'no code box while the authenticator is off');
+    assert.match(page.text, /name="code"/, 'a second step is held, so a code is asked for');
     assert.match(page.text, /Use Passkey/, 'offered unless switched off');
+    assert.ok(page.text.indexOf('data-passkey="get"') < page.text.indexOf('name="email"'), 'the passkey button comes first');
     require('../lib/settings').write(b.app.store, { passkeys: false });
     assert.doesNotMatch((await b.call('/sign-in')).text, /Passkey/, 'gone when switched off');
     assert.equal((await b.call('/sign-in/passkey/options', { method: 'POST' })).status, 404);
     require('../lib/settings').write(b.app.store, { passkeys: true });
-    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'someone@example.com', password: PASSWORD } })).status, 422);
-    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: EMAIL, password: 'wrong wrong wrong' } })).status, 422);
-    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'John@Example.com', password: PASSWORD } })).where, '/room', 'the email in any case');
+    const [first, second] = host.newRecoveryCodes(b.app.store);
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'someone@example.com', password: PASSWORD, code: first } })).status, 422);
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: EMAIL, password: 'wrong wrong wrong', code: first } })).status, 422);
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: EMAIL, password: PASSWORD, code: '123456' } })).status, 422, 'a wrong code');
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: EMAIL, password: PASSWORD } })).status, 422, 'no code');
+    assert.equal(host.recoveryLeft(b.app.store), 10, 'nothing was spent');
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'John@Example.com', password: PASSWORD, code: first.toLowerCase().replace(/-/g, ' ') } })).where, '/room', 'the email in any case, a recovery code as typed');
+    assert.equal(host.recoveryLeft(b.app.store), 9);
+    b.useCookie('');
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: EMAIL, password: PASSWORD, code: first } })).status, 422, 'a recovery code works once');
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: EMAIL, password: 'wrong wrong wrong', code: second } })).status, 422);
+    assert.equal(host.recoveryLeft(b.app.store), 9, 'a wrong password spends no code');
 
     b.useCookie(signedIn(b.app.store));
     await b.call('/account/authenticator/new', { method: 'POST' });
@@ -95,8 +83,6 @@ test('sign-in is the email and password, and the code too once an authenticator 
     assert.equal((await b.call('/account/authenticator', { method: 'POST', form: { code: totp.now(secret), current: PASSWORD } })).where, '/account#authenticator');
     assert.equal(host.codeOn(b.app.store), true);
     b.useCookie('');
-    assert.match((await b.call('/sign-in')).text, /name="code"/);
-    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: EMAIL, password: PASSWORD, code: '123456' } })).status, 422);
     const later = Date.now() + 30000;
     const code = totp.now(secret, later);
     assert.equal(host.codeOk(b.app.store, code), true, 'a good code is good');
@@ -128,7 +114,7 @@ test('a post from another site is refused, and signing out ends the session', as
   } finally { await b.stop(); }
 });
 
-test('the way back in works once, sets a new password, turns the authenticator off, and signs every other browser out', async () => {
+test('the way back in works once, sets a new password, removes every second step, and signs every other browser out', async () => {
   const b = await bench();
   try {
     const other = signedIn(b.app.store);
@@ -136,9 +122,12 @@ test('the way back in works once, sets a new password, turns the authenticator o
     const opened = await b.call(`/recover?t=${encodeURIComponent(token)}`);
     assert.equal(opened.where, '/recover');
     const done = await b.call('/recover', { method: 'POST', form: { password: 'a brand new sentence for later' } });
-    assert.equal(done.where, '/room');
+    assert.equal(done.where, '/second-step', 'a new second step is asked for before anything else');
     assert.ok(host.passwordOk(b.app.store, 'a brand new sentence for later'));
     assert.equal(host.codeOn(b.app.store), false);
+    assert.equal(host.secondOn(b.app.store), false, 'the old passkeys are gone too');
+    assert.equal(host.recoveryLeft(b.app.store), 0, 'and the old recovery codes');
+    assert.equal((await b.call('/room')).where, '/', 'nothing opens until it is added');
     assert.equal(host.seen(b.app.store, other.split('=')[1]), null, 'the other browser is signed out');
     b.useCookie('');
     assert.equal((await b.call(`/recover?t=${encodeURIComponent(token)}`)).status, 410, 'the link is spent');
@@ -294,6 +283,7 @@ test('Options saves the two switches on their own, and with the relay on, Addres
   const b = await bench();
   try {
     b.useCookie(signedIn(b.app.store));
+    host.swapSecret(b.app.store, totp.now(host.newSecret(b.app.store)));
     const settingsLib = require('../lib/settings');
     assert.equal(settingsLib.passkeysOn(b.app.store) && settingsLib.relayOn(b.app.store), true);
     const page = (await b.call('/settings')).text;
@@ -490,14 +480,15 @@ test('an install from the days of usernames loses its username, signs in by pass
     b.app.store.put('owner', { ...old, username: 'johnsmith' });
     host.dropUsername(b.app.store);
     assert.equal('username' in host.owner(b.app.store), false, 'the username is wiped');
-    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'anything@example.com', password: PASSWORD } })).where, '/room', 'no email yet: the password alone');
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'anything@example.com', password: PASSWORD, code: host.newRecoveryCodes(b.app.store)[0] } })).where, '/room', 'no email yet: the password and a code');
     b.useCookie(signedIn(b.app.store));
     assert.match((await b.call('/account')).text, /name="email"/);
     assert.equal((await b.call('/account/email', { method: 'POST', form: { email: 'not an email' } })).status, 422);
     await b.call('/account/email', { method: 'POST', form: { email: 'greta@example.com' } });
     b.useCookie('');
-    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'anything@example.com', password: PASSWORD } })).status, 422, 'now the email counts');
-    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'greta@example.com', password: PASSWORD } })).where, '/room');
+    const codes = host.newRecoveryCodes(b.app.store);
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'anything@example.com', password: PASSWORD, code: codes[0] } })).status, 422, 'now the email counts');
+    assert.equal((await b.call('/sign-in', { method: 'POST', form: { email: 'greta@example.com', password: PASSWORD, code: codes[0] } })).where, '/room');
   } finally { await b.stop(); }
 });
 
